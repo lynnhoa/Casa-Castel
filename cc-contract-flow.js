@@ -1799,7 +1799,7 @@ html #aptContractBody .cc-seg--mieter,html #pkContractBody .cc-seg--mieter{displ
 .ccf-cell--s{background:#EAF3DE;border:.5px solid #97C459;color:#27500A}
 .ccf-cell--empty{background:transparent;border:.5px dashed #B8AE9F;color:var(--cc-taupe);font-weight:400}
 .ccf-cell--none{border:none;color:var(--cc-stone);cursor:default}
-.ccf-cell--skip{background:var(--cc-surface);border:.5px solid var(--cc-stone);color:#5E554B;cursor:default}
+.ccf-cell--skip{border:none;background:transparent;color:#5E554B;cursor:default}   /* plain words: not a button (only buttons have a box here) */
 .ccf-cell-x{position:absolute;top:-7px;right:-7px;width:20px;height:20px;border-radius:50%;background:#A32D2D;color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px}
 .ccf-foot{padding:8px 14px;gap:6px}
 .ccf-mdates{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}

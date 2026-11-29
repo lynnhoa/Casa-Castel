@@ -546,8 +546,10 @@ function _ccNkDocsInner(rec) {
     } else if ((L.due || L.state === 'sent-nocopy') && (!L.letter || edit)) {
       right = `<button type="button" class="ccf-cell ccf-cell--empty" onclick="ccfDocUpload(${a})"><i class="ti ti-upload"></i> Upload</button>`;
     } else right = `<span class="ccf-cell ccf-cell--none" aria-label="none">—</span>`;
-    const pill = L.state === 'notdone' ? ' <span class="tnp tnp-gray" style="margin-left:4px;vertical-align:1px">skipped</span>' : '';
-    return `<div class="ccf-drow"><div class="ccf-dname"><div>NK-Abrechnung ${_ccNksEsc(L.year)}${pill}</div><div class="ccf-dsub">${_ccNksEsc(sub)}</div></div>${left}${right}</div>`;
+    const title = L.state === 'notdone'   // the pill beside the year, or under it in line with it on a narrow phone
+      ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px"><span>NK-Abrechnung ${_ccNksEsc(L.year)}</span><span class="tnp tnp-gray">skipped</span></div>`
+      : `<div>NK-Abrechnung ${_ccNksEsc(L.year)}</div>`;
+    return `<div class="ccf-drow"><div class="ccf-dname">${title}<div class="ccf-dsub">${_ccNksEsc(sub)}</div></div>${left}${right}</div>`;
   }).join('');
   _ccNkPrepare(lines.filter(L => L.letter).map(L => L.letter.file_path));
   return `<div class="ccf-dhead" style="margin-top:14px"><span>NK-Abrechnungen</span><span>Settlements</span><span>Upload</span></div>${rows}`;
