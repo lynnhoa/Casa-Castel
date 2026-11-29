@@ -528,11 +528,15 @@ function _ccNkDocsInner(rec) {
   const lines = ccNkDocLines(rec); if (!lines.length) return '';
   const tid = String(rec.id), edit = typeof _ccfDocEdit !== 'undefined' && !!_ccfDocEdit[tid];
   const T = _ccNksEsc(tid);
-  const words = { sent: 'sent', 'sent-nocopy': 'sent · no copy kept', uploaded: 'uploaded', notdone: 'not done', open: 'not sent yet', notdue: 'not due yet' };
+  const words = { sent: 'sent', 'sent-nocopy': 'sent · no copy kept', uploaded: 'uploaded', notdone: 'skipped in Settlements', open: 'not sent yet', notdue: 'not due yet' };
   const rows = lines.map(L => {
+    // Nov 2026 (owner): a year skipped in Settlements stands out in the stack — a grey 'skipped' pill by the year and a
+    // 'Skipped' chip in the Settlements column (also when an own copy is uploaded for it)
+    const skipped = !L.letter && !!(L.row && L.row.status === 'nicht durchgeführt');
     const sub = L.orphan ? 'own copy · no NK period of this tenancy' : _ccNksPerLabel(L.spanFrom, L.spanTo) + ' · ' + (L.state === 'sent' ? 'sent ' + _ccNksD(L.sentOn) : words[L.state]);
     const left = L.letter
       ? `<button type="button" class="ccf-cell ccf-cell--s" onclick="ccNkLetterOpen('${_ccNksEsc(String(L.letter.id))}')" aria-label="Open the NK-Abrechnung ${_ccNksEsc(L.year)}"><i class="ti ti-file-text"></i> ${(typeof ccfFmtShort === 'function' ? ccfFmtShort(L.sentOn) : _ccNksD(L.sentOn)) || 'PDF'}</button>`
+      : skipped ? `<span class="ccf-cell ccf-cell--skip"><i class="ti ti-player-skip-forward" aria-hidden="true"></i> Skipped</span>`
       : `<span class="ccf-cell ccf-cell--none" aria-label="none">${L.state === 'sent-nocopy' ? 'sent' : '—'}</span>`;
     const a = `'${T}','${_ccNksEsc(_nkdType(L.key))}','signed'`;
     let right;
@@ -542,7 +546,8 @@ function _ccNkDocsInner(rec) {
     } else if ((L.due || L.state === 'sent-nocopy') && (!L.letter || edit)) {
       right = `<button type="button" class="ccf-cell ccf-cell--empty" onclick="ccfDocUpload(${a})"><i class="ti ti-upload"></i> Upload</button>`;
     } else right = `<span class="ccf-cell ccf-cell--none" aria-label="none">—</span>`;
-    return `<div class="ccf-drow"><div class="ccf-dname"><div>NK-Abrechnung ${_ccNksEsc(L.year)}</div><div class="ccf-dsub">${_ccNksEsc(sub)}</div></div>${left}${right}</div>`;
+    const pill = L.state === 'notdone' ? ' <span class="tnp tnp-gray" style="margin-left:4px;vertical-align:1px">skipped</span>' : '';
+    return `<div class="ccf-drow"><div class="ccf-dname"><div>NK-Abrechnung ${_ccNksEsc(L.year)}${pill}</div><div class="ccf-dsub">${_ccNksEsc(sub)}</div></div>${left}${right}</div>`;
   }).join('');
   _ccNkPrepare(lines.filter(L => L.letter).map(L => L.letter.file_path));
   return `<div class="ccf-dhead" style="margin-top:14px"><span>NK-Abrechnungen</span><span>Settlements</span><span>Upload</span></div>${rows}`;
