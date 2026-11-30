@@ -31,6 +31,7 @@
 
    Public API:
      ccRenderPagesToPdf(container, opts) → jsPDF (one render per .pdf-page; opts: strict, only, onPage, pageSec)
+     ccPdfStylesReady(container)     → waits until a PDF box's own styles + fonts are in (before measuring it)
      ccOpenPdf(pdfOrBlob, filename)  → opens the PDF as described above
      ccOpenUrl(url, label)           → opens an existing (signed) link
      ccDraftAutoSave(key, root, metaFn) / ccDraftGet(key)
@@ -80,24 +81,40 @@ function ccPdfSafeName(name) {
                     thumbnails + all photos, again for each page (very slow, or stuck).
      onPage(k, n) → called before page k of n is rendered (status line)
      pageSec      → time limit per page → Error('timeout:page:k:n')            */
+/* Nov 2026 · nothing cut on the iPhone. The PDF is measured on the live pages (page flow, strict check) but
+   drawn from html2canvas's copy of them. On the iPhone (Safari / WebKit) a template <style> that @imports its
+   Google Fonts is left out COMPLETELY until that import has arrived: measured too early, the pages had no size
+   and no clipping box, nothing moved, and the drawn copy then cut the text (a Rentals Mietvertrag lost
+   § 10–§ 15). Now: (1) ccFlowPages waits until the PDF's own styles are in (ccPdfStylesReady); (2) every drawn
+   copy is checked again (onclone) — text cut there that the live check did not see means "measured ≠ drawn":
+   the pages are measured and drawn once more; if it still happens, the PDF is not created (strict or not). */
 async function ccRenderPagesToPdf(container, opts = {}) {
   _ccBlankOutBroken(container);
-  try { await ccFlowPages(container); } catch (e) { console.warn('[pdf] page flow skipped:', e); }
-  const pages = container ? container.querySelectorAll('.pdf-page') : [];
-  if (!pages.length) { _ccCloseWaitingTab(); throw new Error('no .pdf-page nodes rendered'); }
-  // strict (Rentals): never hand out a PDF with text that does not show — like the Casa Castel contracts
-  if (opts.strict) {
+  for (let attempt = 0; ; attempt++) {
+    try { await ccFlowPages(container); } catch (e) { console.warn('[pdf] page flow skipped:', e); }
+    const pages = container ? container.querySelectorAll('.pdf-page') : [];
+    if (!pages.length) { _ccCloseWaitingTab(); throw new Error('no .pdf-page nodes rendered'); }
+    // strict (Rentals): never hand out a PDF with text that does not show — like the Casa Castel contracts
     const cut = ccFlowCheck(container);
-    if (cut.length) {
+    if (opts.strict && cut.length) {
       _ccCloseWaitingTab();
       console.error('[pdf] text outside the page area:', cut);
-      throw new Error('Some text did not fit on page ' + cut[0].page + ' ("' + cut[0].text + '"). The PDF was not created — nothing may go missing.');
+      throw _ccCutError(cut);
+    }
+    try { return await _ccRender(pages, opts, new Set(cut.map(_ccCutKey))); }
+    catch (e) {
+      if (e && e.ccDrawnCut && attempt < 1) { console.warn('[pdf] drawn page differs from the measured one — measuring again:', e.ccDrawnCut); continue; }
+      _ccCloseWaitingTab();
+      if (e && e.ccDrawnCut) { console.error('[pdf] text cut on the drawn page:', e.ccDrawnCut); throw _ccCutError(e.ccDrawnCut); }
+      throw e;
     }
   }
-  try { return await _ccRender(pages, opts); }
-  catch (e) { _ccCloseWaitingTab(); throw e; }
 }
-async function _ccRender(pages, opts) {
+const _ccCutKey = x => x.page + '|' + x.text;
+const _ccCutError = cut => new Error('Some text did not fit on page ' + cut[0].page + ' ("' + cut[0].text + '"). The PDF was not created — nothing may go missing.');
+// known = what the live check already reported (non-strict documents keep that as before); anything else cut on the
+// drawn copy → Error with .ccDrawnCut
+async function _ccRender(pages, opts, known) {
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   for (let i = 0; i < pages.length; i++) {
@@ -107,6 +124,14 @@ async function _ccRender(pages, opts) {
       scale: opts.scale || 3, useCORS: true, backgroundColor: '#ffffff',   // 3× = sharp print (was 2×)
       width: 794, height: 1123, windowWidth: 794,
       ...(opts.only ? { ignoreElements: _ccOnlyThisPage(pages[i]) } : {}),
+      onclone: (doc, el) => {                             // the copy that is really drawn (styles and fonts loaded)
+        const pg = el && el.closest ? el.closest('.pdf-page') : null;
+        const cut = pg ? _ccPageCut(pg, i + 1).filter(x => !(known && known.has(_ccCutKey(x)))) : [];
+        if (cut.length) {
+          document.querySelectorAll('iframe.html2canvas-container').forEach(f => f.remove());
+          const e = new Error('drawn page differs'); e.ccDrawnCut = cut; throw e;
+        }
+      },
     });
     const canvas = opts.pageSec ? await _ccPageLimit(shot, opts.pageSec, i + 1, pages.length) : await shot;
     pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);   // was 0.85
@@ -226,29 +251,34 @@ function _ccSplitText(el, limit) {
 // After the flow: every piece of text inside the page area? Returns what would be cut.
 function ccFlowCheck(container) {
   const cut = [];
-  [...container.querySelectorAll('.pdf-page')].forEach((pg, i) => {
-    const c = pg.querySelector(':scope > .content'); if (!c) return;
-    const cr = c.getBoundingClientRect();
-    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); let n;
-    while ((n = w.nextNode())) {
-      if (!n.textContent.trim()) continue;
-      const el = n.parentElement; if (!el) continue;
-      const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.offsetParent === null && cs.position !== 'fixed') continue;
-      // boxes between the text and the page area that cut what hangs out of them
-      const clips = [];
-      for (let a = el; a && a !== c; a = a.parentElement) {
-        const ac = getComputedStyle(a);
-        if (ac.overflow !== 'visible' || ac.overflowY !== 'visible' || ac.overflowX !== 'visible') clips.push(a.getBoundingClientRect());
-      }
-      const r = document.createRange(); r.selectNodeContents(n);
-      for (const rc of r.getClientRects()) {
-        if (rc.width < 0.5 || rc.height < 0.5) continue;
-        // 3 px: the font's own line box (tall capitals, descenders) — not text that is cut
-        const outside = b => rc.bottom > b.bottom + 3 || rc.top < b.top - 3 || rc.right > b.right + 1.5 || rc.left < b.left - 1.5;
-        if (outside(cr) || clips.some(outside)) { cut.push({ page: i + 1, text: n.textContent.trim().slice(0, 40) }); break; }
-      }
+  [...container.querySelectorAll('.pdf-page')].forEach((pg, i) => cut.push(..._ccPageCut(pg, i + 1)));
+  return cut;
+}
+// One page — the live one, or html2canvas's copy of it (its own document and window)
+function _ccPageCut(pg, pageNo) {
+  const cut = [];
+  const c = pg.querySelector(':scope > .content'); if (!c) return cut;
+  const doc = pg.ownerDocument || document, win = doc.defaultView || window;
+  const cr = c.getBoundingClientRect();
+  const w = doc.createTreeWalker(c, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (!n.textContent.trim()) continue;
+    const el = n.parentElement; if (!el) continue;
+    const cs = win.getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.offsetParent === null && cs.position !== 'fixed') continue;
+    // boxes between the text and the page area that cut what hangs out of them
+    const clips = [];
+    for (let a = el; a && a !== c; a = a.parentElement) {
+      const ac = win.getComputedStyle(a);
+      if (ac.overflow !== 'visible' || ac.overflowY !== 'visible' || ac.overflowX !== 'visible') clips.push(a.getBoundingClientRect());
     }
-  });
+    const r = doc.createRange(); r.selectNodeContents(n);
+    for (const rc of r.getClientRects()) {
+      if (rc.width < 0.5 || rc.height < 0.5) continue;
+      // 3 px: the font's own line box (tall capitals, descenders) — not text that is cut
+      const outside = b => rc.bottom > b.bottom + 3 || rc.top < b.top - 3 || rc.right > b.right + 1.5 || rc.left < b.left - 1.5;
+      if (outside(cr) || clips.some(outside)) { cut.push({ page: pageNo, text: n.textContent.trim().slice(0, 40) }); break; }
+    }
+  }
   return cut;
 }
 // Splits a table (or a block holding one table) at the first row that does not
@@ -299,13 +329,48 @@ function _ccPlaceAfter(container, pg, moved) {
   pg.after(np);
 }
 function _ccRenumberPages(container) {
-  const spans = [...container.querySelectorAll('.pdf-page')].map(p => p.querySelector('.ftr__row > span:last-child'));
-  if (spans.length && spans.every(sp => sp && /^\s*\d+\s*$/.test(sp.textContent)))
-    spans.forEach((sp, i) => { sp.textContent = String(i + 1); });
+  const pages = [...container.querySelectorAll('.pdf-page')];
+  const spans = pages.map(p => p.querySelector('.ftr__row > span:last-child'));
+  // Nov 2026: pages at the end without a footer (the Mietbürgschaft) do not stop the numbering of the pages before
+  // them — a long Rentals contract with Bürgschaft read "1, 1, 2, 3, 3, 4, 5"
+  let n = spans.length; while (n > 0 && !spans[n - 1]) n--;
+  const run = spans.slice(0, n);
+  if (run.length && run.every(sp => sp && /^\s*\d+\s*$/.test(sp.textContent)))
+    run.forEach((sp, i) => { sp.textContent = String(i + 1); });
+  // letters: "Seite x von y" and "Belegliste (Seite 3)" — numbered again after every flow (also a second one)
+  pages.forEach((pg, i) => { const a = pg.querySelector('.pgn'), b = pg.querySelector('.pgt'); if (a) a.textContent = String(i + 1); if (b) b.textContent = String(pages.length); });
+  container.querySelectorAll('[data-pgref]').forEach(el => {
+    const t = container.querySelector('[data-pg="' + el.dataset.pgref + '"]'), i = t ? pages.indexOf(t.closest('.pdf-page')) : -1;
+    if (i >= 0) el.textContent = String(i + 1);
+  });
+}
+/* Nov 2026 · the PDF's own <style> (page size, the .content box, its fonts) must be in before anything is measured.
+   On the iPhone a <style> whose @import (Google Fonts) is still loading is not applied at all — so: wait until every
+   @import in the box has its style sheet (at most CC_STYLE_WAIT_MS), lay the pages out, then wait for their fonts. */
+const CC_STYLE_WAIT_MS = 10000;
+// The PDF fonts, for a <style> of their own in front of the template's CSS (`<style>${CC_PDF_FONTS}</style><style>${CSS}</style>`):
+// then only this small sheet waits for Google — the page size and the text box apply at once (as nk-letter.js, cc-kuendigung.js)
+const CC_PDF_FONTS = "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');";
+function _ccStylesPending(container) {
+  return [...container.querySelectorAll('style, link[rel~="stylesheet"]')].some(el => {
+    if (!el.isConnected) return false;
+    const sh = el.sheet;
+    if (!sh) return true;                                  // not loaded yet
+    let rules;
+    try { rules = sh.cssRules; } catch (e) { return false; }   // a loaded sheet from another site
+    return [...rules].some(r => r.type === 3 && !r.styleSheet);   // 3 = @import, still loading
+  });
+}
+async function ccPdfStylesReady(container) {
+  // a failed or refused import also counts as arrived (the browser then uses the fallback fonts) — only a hanging
+  // one waits the whole time
+  for (let k = 0; _ccStylesPending(container) && k < CC_STYLE_WAIT_MS / 50; k++) await new Promise(r => setTimeout(r, 50));
+  void container.offsetHeight;                             // laid out with its styles → its fonts start loading
+  try { if (document.fonts) await document.fonts.ready; } catch (e) {}
 }
 async function ccFlowPages(container) {
   if (!container) return;
-  try { if (document.fonts) await document.fonts.ready; } catch (e) {}
+  await ccPdfStylesReady(container);
   let guard = 0;
   for (let i = 0; i < container.querySelectorAll('.pdf-page').length && guard < 200; i++) {
     const pg = container.querySelectorAll('.pdf-page')[i];

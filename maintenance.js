@@ -4042,6 +4042,7 @@ async function mtSbMake() {
     box.innerHTML = mtSbHTML(d);
     document.body.appendChild(box);
     await limit(document.fonts.ready, 15, 'fonts').catch(() => {});
+    await limit(ccPdfStylesReady(box), 15, 'fonts').catch(() => {});   // Nov 2026: the one-page test needs the report's own styles (iPhone)
     await new Promise(r => setTimeout(r, 300));
     const c1 = box.querySelector('.pdf-page .content'), last = c1 && c1.lastElementChild;
     if (last && last.getBoundingClientRect().bottom > c1.getBoundingClientRect().top + c1.clientHeight + 0.5) {

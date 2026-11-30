@@ -45,7 +45,6 @@ function mtSbHTML(d) {
     ? { lbl: 700, ftr: '#c9c2b8', sec: '#c9c2b8' }       // rentals-ueberg-pdf.js
     : { lbl: 400, ftr: '#e8dbc5', sec: '#d8d3cc' };      // tab-rooms.js (Casa Castel)
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
     .pdf-page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
@@ -183,7 +182,7 @@ function mtSbHTML(d) {
   const one = render(parts.slice(0, cut), !d.dringend);
   const two = cut < parts.length ? render(parts.slice(cut), true) : '';
 
-  return `<style>${CSS}</style>` + (two
+  return `<style>${CC_PDF_FONTS}</style><style>${CSS}</style>` + (two
     ? page(1, head + one) + page(2, two + sig)
     : page(1, head + one + sig));
 }

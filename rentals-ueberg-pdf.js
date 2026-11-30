@@ -169,7 +169,6 @@ function _aptRenderUebergHTML(d) {
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
     .pdf-page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
@@ -435,7 +434,7 @@ function _aptRenderUebergHTML(d) {
 
   return `<!DOCTYPE html>
 <html lang="de">
-<head><meta charset="UTF-8"/><style>${CSS}</style></head>
+<head><meta charset="UTF-8"/><style>${CC_PDF_FONTS}</style><style>${CSS}</style></head>
 <body>
 ${pagesHTML}
 </body></html>`;

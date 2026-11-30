@@ -699,6 +699,8 @@ async function ccUbAddPhotoPages(key, container, meta = {}) {
   if (!container || !st || !st.on || !st.photos.length) return 0;
   const pages = container.querySelectorAll('.pdf-page');
   const first = pages[0]; if (!first) return 0;
+  // Nov 2026: the frame width is read from the page — only once the PDF's own styles are in (iPhone: else 794 px, photos stretched)
+  if (typeof ccPdfStylesReady === 'function') await ccPdfStylesReady(container);
   let last = pages[pages.length - 1];
   const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const PER = 6, GAP_X = 22, GAP_Y = 18, FRAME_H = 206;
