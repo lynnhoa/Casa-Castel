@@ -208,7 +208,6 @@ function _renderRentalKurzzeitHTML(d) {
   const eur  = n => fmtN(n) + ' \u20ac';
 
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
     .page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
@@ -436,7 +435,7 @@ function _renderRentalKurzzeitHTML(d) {
   return `<!DOCTYPE html>
 <html lang="de"><head><meta charset="UTF-8"/>
 <title>Kurzzeitmietvertrag \u2014 ${d.wohnungName}</title>
-<style>${CSS}</style></head>
+<style>${CC_PDF_FONTS}</style><style>${CSS}</style></head>
 <body>${page1}${page1b}${page2}${page3}${page4}</body></html>`;
 }
 

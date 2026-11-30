@@ -2685,7 +2685,6 @@ function _renderKurzzeitHTML(d) {
   const eur  = n => fmtN(n) + ' €';
 
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
 
@@ -2997,7 +2996,7 @@ function _renderKurzzeitHTML(d) {
     ? 'Neben der Kaltmiete trägt der Mieter anteilig folgende Betriebskosten. Umlageschlüssel: Gesamtnutzfläche des Mieters (Zimmer + anteilige Gemeinschaftsfläche) im Verhältnis zur Gesamtnutzfläche aller Zimmer. Heizung und Warmwasser nach HeizkostenV.'
     : 'In der monatlichen Pauschalmiete sind sämtliche nachfolgenden Betriebskosten (\u00a7\u00a7\u00a01, 2 BetrKV) bereits enthalten. Eine gesonderte Umlage oder Nachforderung erfolgt nicht; die Auflistung dient der Transparenz.';
 
-  return `<style>${CSS}</style>
+  return `<style>${CC_PDF_FONTS}</style><style>${CSS}</style>
 <!-- PAGE 1 -->
 <div class="pdf-page page">
   ${hdr(d.zimmerName)}
@@ -3311,7 +3310,6 @@ async function _generateUebergPDF(isEinzug) {
 function _renderUebergHTML(d) {
   // Read exact CSS from approved mockup
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
     .page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
@@ -3479,7 +3477,7 @@ function _renderUebergHTML(d) {
     return Array(lines).fill('<div class="write-line"></div>').join('');
   };
 
-  return `<style>${CSS}</style>
+  return `<style>${CC_PDF_FONTS}</style><style>${CSS}</style>
 
 <!-- PAGE 1 -->
 <div class="pdf-page">
@@ -4052,7 +4050,6 @@ function _renderMietvertragHTML(d) {
   const eur  = n => fmtN(n) + ' \u20ac';
 
   const CSS = `
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');
     * { margin:0; padding:0; box-sizing:border-box; }
     html, body { background:#ffffff; }
     .page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
@@ -4265,7 +4262,7 @@ function _renderMietvertragHTML(d) {
 </div>`;
 
   const hasInventar = Array.isArray(d.inventar) && d.inventar.length > 0;
-  return `<style>${CSS}</style>${page1}${pageBank}${page2}${page3}${hasInventar ? page4 : ''}`;
+  return `<style>${CC_PDF_FONTS}</style><style>${CSS}</style>${page1}${pageBank}${page2}${page3}${hasInventar ? page4 : ''}`;
 }
 
 
