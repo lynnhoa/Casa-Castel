@@ -67,7 +67,7 @@ function mtCpNetRows(rows) {
   return rows.filter(r => !r.return_of).map(r => {
     const back = mtReturnsOf(r.id).reduce((s, x) => s + Math.abs(Number(x.amount) || 0), 0);
     return Object.assign({}, r, { amount: Math.round((Math.abs(Number(r.amount) || 0) - back) * 100) / 100 });
-  }).filter(r => r.amount > 0.004);
+  }).filter(r => r.amount > 0.004 || !mtReturnsOf(r.id).length);   // Dec 2026: a 0,00 € receipt that was never returned stays
 }
 const mtCpOfYear = (rows, y) => rows.filter(r => String(r.cost_date || '').slice(0, 4) === y);
 /* Do the lists of this year / this entry have returns in them? → their PDF buttons offer "mit / ohne Rückgaben".
@@ -331,6 +331,11 @@ async function mtInvMake(btn, build) {
       } catch (e) { console.warn('[maintenance] invoice not added:', path, e); missed++; }
     }
     const total = ready.reduce((n, x) => n + x.pages.length, 0);
+    if (!total && missed) {                                   // Dec 2026: none of the files gives a page — say why, not "check the connection"
+      if (typeof ccCancelPdf === 'function') ccCancelPdf();
+      mtSay(missed === 1 ? '1 file could not be added (not a PDF or photo, or not loaded).' : `${missed} files could not be added (not a PDF or photo, or not loaded).`);
+      return;
+    }
     if (!total) throw new Error('no pages');
     let no = 0;
     for (const x of ready) for (const it of x.pages) await mtFrPage(L, out, it, x.band, x.addr, `${++no} / ${total}`);
