@@ -41,8 +41,8 @@ Scripts: scratchpad gesamt/t3.js, t4.js + offset.py (PDF vs browser layout), cmp
 
 Owner question 01.12.2026 (answered, nothing built): "Minderung only after written notice" is void for Wohnraum
 (§ 536 Abs. 4 BGB); §2 Mängelanzeige + §4 Aufrechnung/Zurückbehaltung with 1-month Textform notice (§ 556b Abs. 2) are in.
-Offered, waiting for the owner: (1) Mindestlaufzeit / mutual Kündigungsverzicht 1–4 years in the Rentals Wohnung generator
-(Casa has it: cc-contract-master.js d.mindestJahre); (2) Schönheitsreparaturen to the tenant only with a renovated handover
+Owner 01.12.2026: NO Mindestlaufzeit / Kündigungsverzicht in the Rentals Wohnung generator (do not offer it again; add this
+to CLAUDE.md owner decisions with the next PR). Still offered: (2) Schönheitsreparaturen to the tenant only with a renovated handover
 and flexible wording (neither app has it). Also still waiting: Maintenance photo package (silent photo loss on leaving the
 app while uploading, Move to Kosten, lost answers, 0 € receipt in "ohne Rückgaben").
 
