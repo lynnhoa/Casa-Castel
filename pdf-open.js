@@ -114,8 +114,20 @@ const _ccCutKey = x => x.page + '|' + x.text;
 const _ccCutError = cut => new Error('Some text did not fit on page ' + cut[0].page + ' ("' + cut[0].text + '"). The PDF was not created — nothing may go missing.');
 // known = what the live check already reported (non-strict documents keep that as before); anything else cut on the
 // drawn copy → Error with .ccDrawnCut
+/* Dec 2026 · text where it belongs. html2canvas finds a text line's baseline with a 1-px <img> in a hidden <div> on the
+   page's <body>. casa-castel.css makes every <img> a block, so that <img> fell below the line and every PDF text was
+   drawn about one line-height too low (~7 px): "Gesamtmiete monatlich" sat on the bottom edge of its box, the name in
+   the header band sat low. Maintenance already did this for its own PDFs (maintenance.js, maint-cost-pdf.js). */
+function _ccTextBaselineFix() {
+  if (document.getElementById('ccH2cBaseline')) return;
+  const st = document.createElement('style');
+  st.id = 'ccH2cBaseline';
+  st.textContent = 'body > div[style*="visibility: hidden"] > img { display:inline !important; }';
+  document.head.appendChild(st);
+}
 async function _ccRender(pages, opts, known) {
   const { jsPDF } = window.jspdf;
+  _ccTextBaselineFix();
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   for (let i = 0; i < pages.length; i++) {
     if (i > 0) pdf.addPage();
