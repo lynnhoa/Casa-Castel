@@ -275,6 +275,9 @@ async function mtTry(fn) {
   if (r.error) { await new Promise(res => setTimeout(res, 400)); r = await run(); }
   return r;
 }
+/* Dec 2026 · an insert whose first try arrived but whose answer was lost: the retry is refused as a duplicate of the same
+   id — the row is there, so it counts as stored (before: "Not saved" on every Save, or the file just stored was deleted) */
+const mtDupRow = (e, table) => !!e && String(e.code) === '23505' && (String(e.message || '') + ' ' + String(e.details || '')).includes(table + '_pkey');
 
 /* ── Data ─────────────────────────────────────────────────── */
 /* Supabase gives at most 1000 rows per request and leaves the rest out WITHOUT an error (Nov 2026). A read stays one
@@ -1348,10 +1351,11 @@ async function mtAddSave() {
 }
 
 /* Store one file: shrink a photo → upload (one retry) → its row; nothing is left half-saved */
-async function mtUploadOne(c, file, v, extra) {
+async function mtUploadOne(c, file, v, extra, docId) {   // docId: the row id fixed beforehand (a receipt's waiting files)
   const sb = _ctlSupa, store = sb.storage.from(MT_BUCKET);
-  const id = mtUuid(), img = mtIsImage(file);
+  const id = docId || mtUuid(), img = mtIsImage(file);
   let blob = file, ext = (String(file.name || '').match(/\.([a-z0-9]{1,5})$/i) || [, img ? 'jpg' : 'pdf'])[1].toLowerCase();
+  if (!img && mtIsPdf(file)) ext = 'pdf';                    // Dec 2026: a PDF named "Rechnung RE.2025" is stored as .pdf (else no A4 page, not in Invoices)
   let type = file.type || (mtIsPdf(file) ? 'application/pdf' : 'application/octet-stream');
   if (img) {
     const small = await mtShrink(file, 2000, 0.85);
@@ -1375,7 +1379,8 @@ async function mtUploadOne(c, file, v, extra) {
     amount: v.type === 'rechnung' ? v.amount : null, doc_date: v.date || null,
     ...(extra || {}),
   };
-  const ins = await mtTry(() => sb.from('maint_docs').insert(row));
+  let ins = await mtTry(() => sb.from('maint_docs').insert(row));
+  if (ins.error && mtDupRow(ins.error, 'maint_docs')) ins = {};   // Dec 2026: it arrived (answer lost) → the file stays
   if (ins.error) {
     console.error('[maintenance] document row failed:', ins.error);
     try { await store.remove([path, mtThumbPath(path)]); } catch (e) {}
@@ -1664,9 +1669,15 @@ function mtCostEdit(id) {
     brand: r.brand || '', amount: r.amount ?? '', cost_date: r.cost_date || '', book_ctrl: r.book_ctrl !== false, delIds: [], files: mtCostFilesOf(r.id),
     ...(r.return_of ? {} : mtWhoPick(r)) };                  // D39: Who pays (a return has none — it follows its receipt)
   MT.sel.cost.snap = mtCostSnapOf(MT.sel.cost);
-  const lost = MT.lost[r.id];                                // D39 (bug 14): photos whose upload failed come back here
-  if (lost && lost.length) { MT.sel.cost.files.push(...lost); delete MT.lost[r.id]; }   // after the snapshot → Save stores them, Cancel asks
+  // D39 (bug 14): photos whose upload failed come back here (Dec 2026: a Rechnung in a receipt meanwhile, or gone, does not)
+  const lost = (MT.lost[r.id] || []).filter(x => !x.adopt || (d => d && !d.cost_id)(MT.docs.find(d => String(d.id) === String(x.id))));
+  delete MT.lost[r.id];
+  if (lost.length) MT.sel.cost.files.push(...lost);          // after the snapshot → Save stores them, Cancel asks
   mtRenderPanel();
+  // Dec 2026: from now on the form holds them — first in its device draft (the app closed now: "Unsaved receipt" brings
+  // them back), then the waiting entry goes (a photo you take off here never comes back)
+  const dr = lost.length ? mtDraftNow() : null;
+  if (dr) dr.then(k => { if (k) mtKv('del', 'up:' + r.id); });
 }
 /* "+ Return" in a receipt's form → a new return under that receipt */
 async function mtCostNewReturn() {
@@ -1754,19 +1765,34 @@ function mtCostThumbs() {
     if (MT.sel && MT.sel.cost === f && mtCostImgs(f).some(x => !x.thumb && !x.noThumb)) mtCostThumbs();   // added meanwhile
   })();
 }
+const MT_SHOTS = new WeakMap();                              // Dec 2026: a receipt form → its camera shots still being made
+let mtShotWaitFor = null;                                     // the form whose Save waits for them (a second tap does nothing)
 function mtCostCamera() {
   const f = MT.sel && MT.sel.cost;
   if (!f || MT.costHold === f || MT.who || mtCamOn() || typeof ccUbCamera !== 'function') return;
   mtCostCapture();
   const mine = () => !!(MT.sel && MT.sel.cost === f);
-  const add = (file, thumb) => { if (!mine()) return; f.files.push({ id: null, file, name: file.name, img: true, thumb: thumb || '' }); mtDraftSoon(); };
+  const add = (file, thumb) => {
+    if (!mine()) return;
+    f.files.push({ id: null, file, name: file.name, img: true, thumb: thumb || '' });
+    mtDraftSoon();
+    // Dec 2026: a photo still being made when Done was tapped arrives after the form was drawn → show its thumbnail too
+    if (!mtCamOn() && document.getElementById('mtCostModal')) { mtCostCapture(); mtRenderPanel(); }
+  };
   const opened = ccUbCamera({ en: true, px: 2000,           // the receipt's text stays readable (as the receipt camera before)
     list: () => mtCostImgs(f).map(x => x.thumb || ''),
     alive: () => mine() && !!document.getElementById('mtCostModal'),
     onShot: async (cv, ts) => {
-      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
-      if (!blob) return;
-      add(new File([blob], 'Beleg.jpg', { type: 'image/jpeg', lastModified: ts }), await _ccUbThumb(cv).catch(() => ''));
+      // Dec 2026: Save waits for a shot still being turned into a JPEG (Done + Save at once lost it)
+      const set = MT_SHOTS.get(f) || new Set();
+      MT_SHOTS.set(f, set);
+      const p = (async () => {
+        const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
+        if (!blob) return;
+        add(new File([blob], 'Beleg.jpg', { type: 'image/jpeg', lastModified: ts }), await _ccUbThumb(cv).catch(() => ''));
+      })();
+      set.add(p);
+      try { await p; } finally { set.delete(p); }
     },
     onFile: async file => {                                 // camera blocked: one photo from the iPhone camera
       if (!mtIsImage(file) || file.size > MT_MAX_MB * 1024 * 1024) return;
@@ -1931,6 +1957,13 @@ async function mtCostSave(opts) {
   const s = MT.sel, f = s && s.cost, c = s && !s.isNew ? mtCase(s.id) : null;
   if (!f || !c || MT.costHold || MT.who || mtCamOn()) return false;   // D39: not while Who pays / the camera is open on top (its choice / parts would be lost)
   if (MT.busy) { mtBusySay(); return false; }                // D39 (bug 19): say why nothing happens
+  const shots = MT_SHOTS.get(f);
+  if (shots && shots.size) {                                 // Dec 2026: a photo taken just before Done is still being made → it goes in too
+    if (mtShotWaitFor === f) return false;
+    mtShotWaitFor = f;
+    try { await Promise.all([...shots]).catch(() => {}); } finally { mtShotWaitFor = null; }
+    if (MT.sel !== s || s.cost !== f || MT.costHold || MT.who || mtCamOn()) return false;
+  }
   if (MT.d39 && !f.return_of && mtIsCasa(c.property_id) && mtWhoLockOld()) {   // D39 fix 2: the locks as Settlements has them now (one read; a second tap waits)
     if (mtLockChk === f) { mtBusySay(); return false; }      // tapped again meanwhile: say why nothing happens
     mtLockChk = f; mtLockNext = !!(opts && opts.next); mtCostHoldShow();   // it shows it is saving · at most 2.5 s (then the locks known)
@@ -2057,6 +2090,9 @@ async function mtCostSave(opts) {
   const sb = _ctlSupa;
   const { id: _id, ...fields } = row;
   let r = await mtTry(() => (isNew ? sb.from('maint_costs').insert(row) : sb.from('maint_costs').update(fields).eq('id', id)));
+  // Dec 2026: it arrived (an earlier answer was lost) → stored; written once more with what the form says now (it may
+  // have been corrected after "Not saved")
+  if (r.error && isNew && mtDupRow(r.error, 'maint_costs')) r = await mtTry(() => sb.from('maint_costs').update(fields).eq('id', id));
   if (!r.error && rets.length) r = await mtTry(() => sb.from('maint_costs').update({ kind: row.kind }).eq('return_of', id));
   MT_ED.hold = false;
   if (r.error) {
@@ -2082,6 +2118,25 @@ async function mtCostSave(opts) {
     mtSay(msg);
     return false;
   }
+  // Dec 2026 · the new photos / PDFs (and a Rechnung moved in) wait on this device until their file rows are written —
+  // leaving or closing the app during "Uploading" no longer loses them: the next start finishes it (mtUpResume).
+  // Written before the draft goes; the row ids are fixed now, so nothing is stored twice.
+  // What an earlier Save of this receipt left waiting (on this device, or here after a failed upload) goes with this Save:
+  // a new Save never overwrites it, and a file already in the form or already stored is not taken twice.
+  const upKey = 'up:' + id;
+  const was = isNew ? null : await mtKvSoon('get', upKey);
+  const stored = x => !!x && MT.docs.some(d => String(d.id) === String(x));
+  const same = (a, b) => a.file && b.file && a.name === b.name && a.file.size === b.file.size;
+  ((was && was.files) || []).filter(x => x && x.file && !stored(x.doc) && !(x.img && stored(was.stack)))
+    .concat((MT.lost[id] || []).filter(x => x.file))
+    .forEach(x => { if (!pending.some(p => same(p, x))) pending.push({ id: null, file: x.file, name: x.name, img: !!x.img, doc: x.doc || null }); });
+  ((was && was.adopt) || []).concat((MT.lost[id] || []).filter(x => x.adopt).map(x => x.id))
+    .forEach(a => { if (!adopt.some(b => String(b) === String(a))) adopt.push(a); });
+  delete MT.lost[id];
+  if (pending.length && !MT.up) { MT.up = { caseId: c.id, total: 1, done: 0, where: 'costs', costId: id }; mtRefreshBg(c.id); }
+  const upRec = pending.length || adopt.length ? { v: 1, at: Date.now(), caseId: c.id, costId: id, stack: mtUuid(), adopt: adopt.slice(),
+    files: pending.map(x => ({ file: x.file, name: x.name, img: mtIsImage(x.file), doc: x.doc || mtUuid() })) } : null;
+  if (upRec) await mtKvSoon('put', upKey, upRec);
   // stored → the draft goes (Save + next: the next form is the draft from now on)
   if (preset) Object.assign(f, preset);                       // linked: Who pays › NK as stored
   if (hold) {
@@ -2089,40 +2144,42 @@ async function mtCostSave(opts) {
     if (MT.sel === s && s.cost === f) s.cost = next;
     mtCostHold(null);
     mtRefresh(c.id);                                            // the next form, in the same pop-up (D39)
+    mtDraftNow();                                               // Dec 2026: the device draft is the next form at once (the saved one's photos wait in 'up:')
     mtFlashRow(id);
     mtCostFocus();
     mtSay('Saved · next receipt');
   } else if (!MT_ED.active) mtDraftIO('del');
 
   // 3 · files: removed ones go, new ones are stored with the row (in the background — D39: a form open now stays as it is)
+  let delFailed = false;
   for (const docId of dels) {
     const d = MT.docs.find(x => String(x.id) === String(docId));
     if (!d) continue;
     MT.docs = MT.docs.filter(x => x !== d);
     const del = await mtTry(() => sb.from('maint_docs').delete().eq('id', d.id));
-    if (del.error) { MT.docs.push(d); continue; }
+    if (del.error) { MT.docs.push(d); delFailed = true; continue; }   // Dec 2026: it stays — and the end says so
     try { await sb.storage.from(MT_BUCKET).remove(mtFilesOf(d)); } catch (e) { console.warn('[maintenance] file not removed:', e); }
   }
+  const lostMoved = [];                                       // Dec 2026: a Rechnung that could not be moved comes back to the receipt
   for (const docId of adopt) {                                // D11: the old Rechnung document becomes this receipt's file
     const d = MT.docs.find(x => String(x.id) === String(docId));
-    if (!d) continue;
+    if (!d || (d.cost_id && String(d.cost_id) !== String(id))) { mtUpDone(upRec, upKey, [], [docId]); continue; }   // Dec 2026: gone, or moved into another receipt meanwhile → it stays there
     const mv = await mtTry(() => sb.from('maint_docs').update({ cost_id: id, doc_type: 'receipt' }).eq('id', d.id));
-    if (!mv.error) Object.assign(d, { cost_id: id, doc_type: 'receipt' });
+    if (!mv.error) { Object.assign(d, { cost_id: id, doc_type: 'receipt' }); mtUpDone(upRec, upKey, [], [d.id]); }
+    else lostMoved.push({ id: d.id, adopt: true, name: d.file_name || 'Rechnung', img: /\.(jpe?g|png|webp|heic|gif)$/i.test(String(d.file_path || '')) });
   }
   // D15 · photos → one PDF (one page each, like "Document"); a PDF stays as it is
   // D32: the photos as they are, each a page of its own size (the original) — the A4 page with the band is the copy below
   // D39 (bug 14): src = which of your photos / PDFs each upload carries (a failed one comes back to the receipt)
-  const pImgs = pending.filter(x => mtIsImage(x.file)), src = new Map();
-  let uploads = pending.filter(x => !mtIsImage(x.file)).map(x => { src.set(x.file, [x]); return x.file; });
+  // Dec 2026: docOf = the row id each upload gets (fixed in the waiting entry above)
+  const pImgs = pending.filter(x => mtIsImage(x.file)), src = new Map(), docOf = new Map();
+  const recOf = new Map(upRec ? pending.map((x, i) => [x, upRec.files[i]]) : []);
+  const preId = x => (recOf.get(x) || {}).doc || null;
+  let uploads = pending.filter(x => !mtIsImage(x.file)).map(x => { src.set(x.file, [x]); docOf.set(x.file, preId(x)); return x.file; });
   if (pImgs.length) {
-    const imgs = pImgs.map(x => x.file);
-    let pdf = null;
-    try { pdf = imgs.length > 1 ? await mtPhotoStackPdf(imgs) : await mtPhotoOrigPdf(imgs); }   // D33: parts of one receipt = one page
-    catch (e) { console.warn('[maintenance] photo PDF not possible, A4 one instead:', e); }
-    if (!pdf) pdf = await mtPhotosToPdf(imgs);
-    const nm = mtCostFileBase(row) + '.pdf';                   // Nov 2026: the name follows the receipt (mtCostNameFiles)
-    if (pdf) { const pf = new File([pdf], nm, { type: 'application/pdf' }); src.set(pf, pImgs); uploads = [pf].concat(uploads); }
-    else { pImgs.forEach(x => src.set(x.file, [x])); uploads = imgs.concat(uploads); }   // PDF not possible → the photos as before
+    const pf = await mtCostStack(pImgs.map(x => x.file), row);
+    if (pf) { src.set(pf, pImgs); docOf.set(pf, upRec ? upRec.stack : null); uploads = [pf].concat(uploads); }
+    else { pImgs.forEach(x => { src.set(x.file, [x]); docOf.set(x.file, preId(x)); }); uploads = pImgs.map(x => x.file).concat(uploads); }   // PDF not possible → the photos as before
   }
   if (MT.up) MT.up.total = uploads.length;
   let failed = 0;
@@ -2130,9 +2187,12 @@ async function mtCostSave(opts) {
   const fresh = new Map();                                    // D27: just uploaded → no download for the No.
   for (const file of uploads) {
     const n0 = MT.docs.length;
-    const ok = await mtUploadOne(c, file, { type: 'receipt', amount: null, date: row.cost_date }, { cost_id: id });
-    if (!ok) { failed++; lost.push(...(src.get(file) || [])); }
-    else if (mtIsPdf(file) && MT.docs.length > n0) { try { fresh.set(MT.docs[MT.docs.length - 1].file_path, await file.arrayBuffer()); } catch (e) {} }
+    const ok = await mtUploadOne(c, file, { type: 'receipt', amount: null, date: row.cost_date }, { cost_id: id }, docOf.get(file));
+    if (!ok) { failed++; lost.push(...(src.get(file) || []).map(x => ({ ...x, doc: preId(x) }))); }
+    else {
+      mtUpDone(upRec, upKey, (src.get(file) || []).map(x => recOf.get(x)), []);   // Dec 2026: stored → off the waiting entry
+      if (mtIsPdf(file) && MT.docs.length > n0) { try { fresh.set(MT.docs[MT.docs.length - 1].file_path, await file.arrayBuffer()); } catch (e) {} }
+    }
     if (MT.up) MT.up.done++;
     mtRefreshBg(c.id);
   }
@@ -2149,11 +2209,14 @@ async function mtCostSave(opts) {
     catch (e) { console.warn('[maintenance] No. not written:', e); st = { failed: 1, locked: 0 }; }
     MT.up = null;
   }
+  const lostAll = lost.concat(lostMoved);
+  if (upRec && !lostAll.length) mtKv('del', upKey);          // Dec 2026: all stored → nothing waits on the device any more
   MT.busy = false;
   mtRefreshBg(c.id);
-  if (lost.length) { mtCostLost(c, id, lost); return true; }   // D39 (bug 14): the photos are not thrown away
+  if (lostAll.length) { mtCostLost(c, id, lostAll); return true; }   // D39 (bug 14): the photos are not thrown away
   if (pending.length || todo.length) mtFlashRow(id);
   if (failed) mtSay(`${uploads.length - failed} of ${uploads.length} files saved. Add the others again.`);
+  else if (delFailed) mtSay('Not deleted. Check the connection and try again.');   // Dec 2026: a file you took off is still there
   else if (st && st.failed) mtSay('The No. could not be written on the PDF. Check the connection and save the receipt again.');
   else if (st && st.locked) mtSay(st.locked === 1 ? 'The No. can\'t be written on this PDF (it is locked) — it stays unchanged.'
                                                    : `The No. can't be written on ${st.locked} PDFs (they are locked) — they stay unchanged.`);
@@ -2174,7 +2237,8 @@ function mtCostFileBase(row) {
 }
 async function mtCostNameFiles(row) {
   const base = mtCostFileBase(row);
-  const ext = d => { const m = /\.([a-z0-9]{2,4})$/i.exec(String(d.file_name || '')) || /\.([a-z0-9]{2,4})$/i.exec(String(d.orig_path || d.file_path || '')); return m ? '.' + m[1].toLowerCase() : '.pdf'; };
+  // Dec 2026: the ending of the stored file first (a PDF named "Rechnung RE.2025" is called "… .pdf")
+  const ext = d => { const m = /\.([a-z0-9]{2,4})$/i.exec(String(d.orig_path || d.file_path || '')) || /\.([a-z0-9]{2,4})$/i.exec(String(d.file_name || '')); return m ? '.' + m[1].toLowerCase() : '.pdf'; };
   const files = mtCostFiles(row.id).slice().sort((a, b) => mtEnteredKey(a).localeCompare(mtEnteredKey(b)));
   for (let k = 0; k < files.length; k++) {
     const d = files[k], want = base + (k ? ` (${k + 1})` : '') + ext(d);
@@ -2184,12 +2248,24 @@ async function mtCostNameFiles(row) {
   }
 }
 function mtCostLost(c, id, lost) {
-  MT.lost[id] = (MT.lost[id] || []).concat(lost.map(x => ({ id: null, file: x.file, name: x.name, img: !!x.img })));
+  // Dec 2026: a Rechnung that could not be moved comes back as it was (moved again on Save), not as a new upload
+  MT.lost[id] = (MT.lost[id] || []).concat(lost.map(x => x.adopt ? { id: x.id, adopt: true, name: x.name, img: !!x.img }
+                                                                  : { id: null, file: x.file, name: x.name, img: !!x.img, doc: x.doc || null }));
+  const moved = lost.every(x => x.adopt);                    // only a moved Rechnung failed: no photo was involved
   const p = MT.sel;
   if (p && !p.isNew && String(p.id) === String(c.id) && !mtActive(c) && !MT.sb && mtCostById(id)) {
     mtCostEdit(id);
-    mtSay('Photos not uploaded. Check the connection and tap Save again.');
-  } else mtSay('Photos of a receipt were not uploaded. Open that receipt and tap Save again.');
+    mtSay(moved ? 'Not saved. Check the connection and save again.' : 'Photos not uploaded. Check the connection and tap Save again.');
+  } else mtSay(moved ? 'A Rechnung was not moved into its receipt. Open that receipt and tap Save again.'
+                     : 'Photos of a receipt were not uploaded. Open that receipt and tap Save again.');
+}
+/* the photos of a receipt → one PDF, one page each (D33 · D32: the originals; else the A4 one) — null when not possible */
+async function mtCostStack(imgs, row) {
+  let pdf = null;
+  try { pdf = imgs.length > 1 ? await mtPhotoStackPdf(imgs) : await mtPhotoOrigPdf(imgs); }   // D33: parts of one receipt = one page
+  catch (e) { console.warn('[maintenance] photo PDF not possible, A4 one instead:', e); }
+  if (!pdf) pdf = await mtPhotosToPdf(imgs);
+  return pdf ? new File([pdf], mtCostFileBase(row) + '.pdf', { type: 'application/pdf' }) : null;   // Nov 2026: named after the receipt
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -2249,11 +2325,18 @@ async function mtStampSync(c, docs, own, fresh) {
         patch = { file_path: newPath, orig_path: orig, stamp_no: want };
       }
     }
-    const u = await mtTry(() => sb.from('maint_docs').update(patch).eq('id', d.id));
+    let u = await mtTry(() => sb.from('maint_docs').update(patch).eq('id', d.id));
+    let keepNew = false;
+    if (u.error && newPath) {                                 // Dec 2026: written after all (only its answer lost)? → the new copy is the file now
+      const chk = await mtTry(() => sb.from('maint_docs').select('file_path').eq('id', d.id));
+      const now = !chk.error && Array.isArray(chk.data) && chk.data[0] ? chk.data[0].file_path : null;
+      if (now === newPath) u = {};
+      else keepNew = !!chk.error;                             // not known (offline): the copy stays, it may be the file
+    }
     if (u.error) {
       console.warn('[maintenance] file row not updated:', u.error);
       res.failed++;
-      if (newPath) { try { await store.remove([newPath]); } catch (e) {} }
+      if (newPath && !keepNew) { try { await store.remove([newPath]); } catch (e) {} }
       mtStampStep(c);
       continue;
     }
@@ -3919,7 +4002,8 @@ async function mtSbStore(c, blob, name, docType) {
   const up = await mtTry(() => sb.storage.from(MT_BUCKET).upload(path, blob, { contentType: 'application/pdf', upsert: false, cacheControl: '3600' }));
   if (up.error) { console.error('[maintenance] report upload failed:', up.error); return null; }
   const row = { id, case_id: c.id, doc_type: type, file_path: path, file_name: name, doc_date: ccTodayISO(), generated: true };
-  const ins = await mtTry(() => sb.from('maint_docs').insert(row));
+  let ins = await mtTry(() => sb.from('maint_docs').insert(row));
+  if (ins.error && mtDupRow(ins.error, 'maint_docs')) ins = {};   // Dec 2026: it arrived (answer lost) → the report stays
   if (ins.error) {
     console.error('[maintenance] report row failed:', ins.error);
     if (/doc_type/i.test(String(ins.error.message || ins.error.details || ''))) MT.sbStoreHint = 'Run MAINTENANCE-D17.sql in Supabase first.';
@@ -4344,6 +4428,7 @@ async function mtBoot() {
     mtSwitchTab(MT.tab);
     mtOpenLink();
     setTimeout(mtDraftOffer, 300);                         // D34: a receipt you were writing when the phone restarted the app
+    setTimeout(mtUpResume, 900);                           // Dec 2026: photos of a stored receipt that had not finished uploading
   } catch (e) {
     console.error('[maintenance] boot failed:', e);
     MT.loadError = e;
@@ -4418,6 +4503,30 @@ async function mtDraftIO(mode, val) {
     });
   } catch (e) { console.warn('[maintenance] draft:', e); return null; }
 }
+/* Dec 2026 · the same device store, any key ('up:<receipt id>' = the files of a stored receipt still to upload).
+   A write counts once its transaction is done (then it survives the app being closed). */
+async function mtKv(mode, key, val) {
+  try {
+    const db = await mtDraftDb();
+    return await new Promise((res, rej) => {
+      const read = mode === 'get' || mode === 'keys';
+      const tx = db.transaction('kv', read ? 'readonly' : 'readwrite'), st = tx.objectStore('kv');
+      const q = mode === 'keys' ? st.getAllKeys() : mode === 'get' ? st.get(key) : mode === 'put' ? st.put(val, key) : st.delete(key);
+      if (read) { q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }
+      else { tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => rej(tx.error); }
+    });
+  } catch (e) { console.warn('[maintenance] device store:', e); return null; }
+}
+/* … and at most 3 s: a device store that never answers can't hold up a Save (then it counts as not there) */
+const mtKvSoon = (mode, key, val) => Promise.race([mtKv(mode, key, val), new Promise(res => setTimeout(() => res(null), 3000))]);
+/* Dec 2026 · files stored / a Rechnung moved → off the waiting entry (so a file deleted later never comes back) */
+function mtUpDone(rec, key, entries, moved) {
+  if (!rec) return;
+  const gone = new Set(entries.filter(Boolean));
+  rec.files = (rec.files || []).filter(x => !gone.has(x));
+  rec.adopt = (rec.adopt || []).filter(x => !moved.some(m => String(m) === String(x)));
+  mtKv('put', key, rec);
+}
 function mtDraftSoon() { clearTimeout(MT_ED.t); MT_ED.t = setTimeout(mtDraftNow, 400); }
 function mtDraftNow() {
   clearTimeout(MT_ED.t);
@@ -4425,9 +4534,9 @@ function mtDraftNow() {
   if (!f || !c || !document.getElementById('mtCostModal')) return;
   mtCostCapture();
   MT_ED.active = true;
-  const files = f.files.map(x => ({ id: x.id || null, file: x.file || null, name: x.name, img: !!x.img, adopt: x.adopt || null }));
+  const files = f.files.map(x => ({ id: x.id || null, file: x.file || null, name: x.name, img: !!x.img, adopt: x.adopt || null, doc: x.doc || null }));
   const { _chk, ...keep } = f;                               // D39 (bug 12): never a temporary "being checked" flag in the draft
-  mtDraftIO('put', { v: 1, at: Date.now(), caseId: c.id, caseTitle: c.title || '', last: MT_ED.last, scroll: MT_ED.scroll,
+  return mtDraftIO('put', { v: 1, at: Date.now(), caseId: c.id, caseTitle: c.title || '', last: MT_ED.last, scroll: MT_ED.scroll,
     f: { ...keep, files } });
 }
 function mtDraftClosed() {                                 // Save / Cancel / × → the draft goes
@@ -4445,6 +4554,10 @@ async function mtDraftOffer() {
   if (!c || old || (!d.f.isNew && !mtCostById(d.f.id))) { mtDraftIO('del'); return; }
   delete d.f._chk;                                           // D39 (bug 12): drafts stored before kept it → Save did nothing
   if (d.f.isNew && mtCostById(d.f.id)) d.f.isNew = false;    // its row was stored meanwhile → it goes on as that receipt
+  // Dec 2026: its photos already wait to upload (saved; the app closed during "Uploading") → the start-up upload stores
+  // them, the draft doesn't bring them a second time
+  const w = !d.f.isNew && Array.isArray(d.f.files) ? await mtKvSoon('get', 'up:' + d.f.id) : null;
+  if (w) d.f.files = d.f.files.filter(x => !(x && x.file && !x.id && (w.files || []).some(y => y && y.file && y.name === x.name && y.file.size === x.file.size)));
   // D39 · a draft from before "Who pays?" has none of its keys: empty — or, for a stored receipt, what that receipt has
   // (an empty value would clear its choice on Save)
   if (!d.f.return_of && !('pay_type' in d.f)) Object.assign(d.f, mtWhoPick(d.f.isNew ? {} : mtCostById(d.f.id) || {}));
@@ -4460,6 +4573,69 @@ async function mtDraftOffer() {
   mtRenderPanel();
   MT_ED.last = d.last || null;
   setTimeout(() => mtResumeMark(d.last && d.last.field, d.scroll), 120);
+}
+
+/* Dec 2026 · a stored receipt whose photos / PDFs had not finished uploading when the app was left or closed: they waited
+   on this device (mtCostSave, key 'up:<id>') and are stored now, quietly, in the background ("Uploading" shows as on
+   Save). Each file has its row id from the first try, so nothing is stored twice. A receipt deleted meanwhile drops its
+   entry; one that can't be stored yet (offline) is tried again at the next start. */
+async function mtUpResume() {
+  if (!MT.loaded) return;
+  const keys = ((await mtKv('keys')) || []).filter(k => typeof k === 'string' && k.startsWith('up:'));
+  for (const k of keys) {
+    const rec = await mtKv('get', k);
+    const r = rec && mtCostById(rec.costId), c = r && mtCase(r.case_id);
+    if (!r || !c || Date.now() - (rec.at || 0) > 60 * 864e5) { await mtKv('del', k); continue; }
+    if (MT.busy || MT.up) return;                             // a save runs now: the next start goes on
+    MT.busy = true;
+    let ok = false;
+    try { ok = await mtUpRun(c, r, rec, k); }
+    catch (e) { console.warn('[maintenance] waiting upload:', e); }
+    finally { MT.busy = false; MT.up = null; }
+    if (ok) await mtKv('del', k);
+    mtRefreshBg(c.id);
+  }
+}
+async function mtUpRun(c, r, rec, key) {
+  const sb = _ctlSupa, have = id => !!id && MT.docs.some(x => String(x.id) === String(id));
+  let ok = true;
+  MT.up = { caseId: c.id, total: 1, done: 0, where: 'costs', costId: r.id };   // "Uploading" from the start (a Rechnung moving, the PDF being made)
+  mtRefreshBg(c.id);
+  for (const docId of (rec.adopt || []).slice()) {           // a Rechnung moved into the receipt
+    const d = MT.docs.find(x => String(x.id) === String(docId));
+    if (d && !d.cost_id) {                                    // gone, or in a receipt already (this one, or another meanwhile) → it stays
+      const mv = await mtTry(() => sb.from('maint_docs').update({ cost_id: r.id, doc_type: 'receipt' }).eq('id', d.id));
+      if (mv.error) { ok = false; continue; }
+      Object.assign(d, { cost_id: r.id, doc_type: 'receipt' });
+    }
+    mtUpDone(rec, key, [], [docId]);
+  }
+  const files = (rec.files || []).filter(x => x && x.file);
+  const done = files.filter(x => have(x.doc) || (x.img && have(rec.stack)));   // stored already (only its answer was lost)
+  if (done.length) mtUpDone(rec, key, done, []);
+  const left = files.filter(x => !done.includes(x)), imgs = left.filter(x => x.img), todo = [];
+  if (imgs.length) {
+    const pf = await mtCostStack(imgs.map(x => x.file), r);  // the photos → one PDF, as on Save
+    if (pf) todo.push({ file: pf, doc: rec.stack, of: imgs });
+    else imgs.forEach(x => todo.push({ file: x.file, doc: x.doc, of: [x] }));
+  }
+  left.filter(x => !x.img).forEach(x => todo.push({ file: x.file, doc: x.doc, of: [x] }));
+  if (MT.up) MT.up.total = Math.max(1, todo.length);
+  for (const t of todo) {
+    if (await mtUploadOne(c, t.file, { type: 'receipt', amount: null, date: r.cost_date }, { cost_id: r.id }, t.doc)) mtUpDone(rec, key, t.of, []);
+    else ok = false;                                          // it stays on the device: the next start tries again
+    if (MT.up) MT.up.done++;
+    mtRefreshBg(c.id);
+  }
+  MT.up = null;
+  await mtCostNameFiles(r);                                   // named after the receipt, with your No. on the A4 copies, as on Save
+  const own = mtFrameKey(r.id), st = mtStampTodo(r.id, own);
+  if (st.length) {
+    MT.up = { caseId: c.id, total: st.length, done: 0, where: 'costs', what: 'Adding your No.', costId: r.id };
+    try { await mtStampSync(c, st, own, new Map()); } catch (e) { console.warn('[maintenance] No. not written:', e); }
+    MT.up = null;
+  }
+  return ok;
 }
 
 
