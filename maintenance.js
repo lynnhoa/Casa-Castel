@@ -2638,9 +2638,11 @@ async function mtSbLibs() {
 }
 /* The PDF fonts (Playfair Display · Lato): the stylesheet first, then the faces themselves */
 async function mtPdfFonts() {
-  if (typeof ccPdfFontsLoad === 'function') return ccPdfFontsLoad(true);   // Dec 2026: the app's own PDF fonts (pdf-open.js)
+  // Dec 2026: the app's own PDF fonts (pdf-open.js) instead of Google. Then, as before, wait until the faces the receipt
+  // band draws on its canvas are really in (no time limit): a band drawn in a fallback font would be stored that way.
   let l = document.getElementById('mtPdfFonts');
-  if (!l) {
+  if (typeof ccPdfFontsLoad === 'function') await ccPdfFontsLoad(true);
+  else if (!l) {
     l = document.createElement('link');
     l.id = 'mtPdfFonts'; l.rel = 'stylesheet';
     l.href = 'https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300;1,400&display=swap';
