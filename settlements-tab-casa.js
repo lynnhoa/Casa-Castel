@@ -2105,11 +2105,14 @@ function scTenView(M, m) {
     '<div class="mx-rows">' + stMRow({ icon: 'receipt', title: 'House costs', sub: 'nothing booked yet', right: '<button type="button" class="mx-pill" data-sc="costs">Type house costs</button>' }) + '</div>' +
     (t.extra && !M.locked ? '<button class="mx-skip" data-sc="extraDel" ' + kAttr + '>Remove this tenant</button>' : '') + '</div>';
   const sent = t.k === 'sent' || t.k === 'done', done = t.k === 'done';
+  // Dec 2026 · a sent letter shows the figures it went out with: after Unlock → correct → Lock the pop-up showed the sent
+  // result next to today's Share ("pays you 103,65 €" · "Share 306,91 €") — see scSentFigs
+  const SF = sent ? scSentFigs(t, saldo) : null, v = SF ? SF.v : t;
   const hero = stTpHero({ tone: saldo > 0.004 ? 'get' : saldo < -0.004 ? 'pay' : 'zero',
     label: saldo > 0.004 ? first + (done ? ' paid you' : ' pays you') : saldo < -0.004 ? first + (done ? ' got back' : ' gets back') : 'All even',
     amount: Math.abs(saldo) < 0.005 ? 0 : saldo,
     sub: !sent && !M.locked ? (M.pv ? 'preview as of ' + stDe(M.pv.cutoff) : 'preview until the house costs are locked') : '', settled: done,
-    bars: [['Share', t.sum, '#E3B9A6'], ['Paid', t.vz, '#A9BFD3'], (t.teilB || []).length ? ['Teil B', cxR(t.b1 + t.b2), '#E8C98F'] : null] });   // Nov 2026: why, at a glance (D39: + Teil B)
+    bars: [['Share', v.sum, '#E3B9A6'], ['Paid', v.vz, '#A9BFD3'], (v.teilB || []).length ? ['Teil B', cxR(v.b1 + v.b2), '#E8C98F'] : null] });   // Nov 2026: why, at a glance (D39: + Teil B)
   // ── Nov 2026 · steps with labelled buttons (no unlabelled switches) · the PDF is a real button
   const canSend = M.sendable && M.locked && !noData;
   const how = { zahlung: 'bank transfer', miete: 'with the rent', kaution: 'via Kaution' };
@@ -2148,12 +2151,15 @@ function scTenView(M, m) {
   const vzOver = s.vz !== undefined && s.vz !== null && s.vz !== '';
   const vzSrc = (vzOver || (s.vzMonths && Object.keys(s.vzMonths).length)) ? 'changed by you' : t.vzContract ? t.vzContract + ' month(s) per contract' : 'per Controlling';
   const lk = 'tl:' + t.key, lo = !!SC.open[lk];
+  // Dec 2026: the cost lines of the sent letter (kept at Mark as sent) · a letter sent before: no lines (today's would not add up)
+  const shLines = SF ? SF.lines : scShareLines(t).map(g => ({ label: g.label, pct: scPct(g), total: g.total, amount: g.amount }));
+  const shSub = SF && SF.differs ? 'as sent' : M.method === 'quota' && q.months ? scMo(t.months) + ' × ' + scE(q.rate) + ' · per cost type' : 'day by day · per cost type';
   const calc = stTpRow({ title: 'Lived here', sub: stEsc(stPer(t.from, t.to)), value: M.method === 'quota' ? scMoTxt(t.months, ' month', ' months') : scCnt(t.days, 'day', 'days') }) +
-    stTpRow({ title: 'Share', sub: stEsc(M.method === 'quota' && q.months ? scMo(t.months) + ' × ' + scE(q.rate) + ' · per cost type' : 'day by day · per cost type'), value: scE(t.sum),
-      act: 'data-sc="fold" data-k="' + lk + '" aria-expanded="' + lo + '"', icon: lo ? 'chevron-up' : 'chevron-down' }) +
-    (lo ? '<div class="sr-items tp-fold__b">' + scShareLines(t).map(g => '<div class="sr-it"><span>' + stEsc(g.label) + '<small class="sr-it__s">' + stEsc(scPct(g)) + ' of ' + scE(g.total) + '</small></span><span>' + scE(g.amount) + '</span></div>').join('') + '</div>' : '') +
-    stTpRow({ title: '− Vorauszahlungen', sub: stEsc(vzSrc) + ' · per month', value: scE(t.vz), act: 'data-sc="pill" data-p="vz" ' + kAttr, icon: vzOpen ? 'chevron-up' : 'chevron-down' }) + vzEd +
-    scTbTenRows(t) +                                                                   // D39: = Teil A · + B1 · + B2 (only with Teil B)
+    stTpRow(Object.assign({ title: 'Share', sub: stEsc(shSub), value: scE(v.sum) },
+      shLines ? { act: 'data-sc="fold" data-k="' + lk + '" aria-expanded="' + lo + '"', icon: lo ? 'chevron-up' : 'chevron-down' } : {})) +
+    (lo && shLines ? '<div class="sr-items tp-fold__b">' + shLines.map(g => '<div class="sr-it"><span>' + stEsc(g.label) + '<small class="sr-it__s">' + stEsc(g.pct) + ' of ' + scE(g.total) + '</small></span><span>' + scE(g.amount) + '</span></div>').join('') + '</div>' : '') +
+    stTpRow({ title: '− Vorauszahlungen', sub: stEsc(vzSrc) + ' · per month', value: scE(v.vz), act: 'data-sc="pill" data-p="vz" ' + kAttr, icon: vzOpen ? 'chevron-up' : 'chevron-down' }) + vzEd +
+    scTbTenRows(v) +                                                                   // D39: = Teil A · + B1 · + B2 (only with Teil B)
     stTpRow({ title: '= ' + (saldo > 0 ? first + ' pays you' : saldo < 0 ? first + ' gets back' : 'all even'), value: scE(Math.abs(saldo)), tone: saldo > 0 ? 'pos' : saldo < 0 ? 'neg' : '', tot: true }) +
     (kt ? stTpRow({ title: 'Kaution held back', sub: stEsc(scKauRowTxt(t, kt, done)), value: scE(kt.E) }) : '');   // K1 (C11): as in Rentals
   // ── letter details: one folded line with ✓ complete / what is missing (opens by itself when something is missing)
@@ -2187,6 +2193,25 @@ function scTenView(M, m) {
     stTpLbl('calculator', '#E6EEF6', '#2F5470', 'Calculation') + '<div class="tp-card">' + calc + '</div>' + letter + xDel + flowLnk + '</div>';
 }
 
+/* Dec 2026 · the figures of a sent letter, for its pop-up → { v: t with the sent Share / Paid / Teil B, lines (null: none
+   to show), differs (not today's) } · null: today's figures are the sent ones. Kept at Mark as sent (set.as_sent, as
+   Rentals' ts.as_sent) when it belongs to the stored result. A letter sent before that keeps today's Paid and Teil B and
+   its Share = the sent result − Teil B + Paid (so the rows add up to the result); its cost lines are not shown. */
+function scSentFigs(t, saldo) {
+  const a = t.set && t.set.as_sent, same = x => Math.abs(cxR(x) - cxR(saldo)) < 0.005;
+  if (a && typeof a.sum === 'number' && same(a.saldo)) {
+    const v = Object.assign({}, t, { sum: a.sum, vz: a.vz, saldoA: a.saldoA ?? a.saldo, b1: a.b1 || 0, b2: a.b2 || 0, teilB: a.teilB || [] });
+    return { v, lines: a.lines || [], differs: Math.abs(cxR(a.sum) - cxR(t.sum)) >= 0.005 };
+  }
+  if (same(t.saldo)) return null;
+  const saldoA = cxR(saldo - (t.b1 || 0) - (t.b2 || 0));
+  return { v: Object.assign({}, t, { saldoA, sum: cxR(saldoA + (Number(t.vz) || 0)) }), lines: null, differs: true };
+}
+function scAsSent(t) {
+  return { at: new Date().toISOString(), sum: t.sum, vz: t.vz, saldo: t.saldo, saldoA: t.saldoA ?? t.saldo, b1: t.b1 || 0, b2: t.b2 || 0,
+    teilB: (t.teilB || []).map(r => ({ b: r.b, cap: !!r.cap, label: r.label, date: r.date || '', where: r.where || null, n: r.n || 0, net: r.net || 0, share: r.share, rent12: r.rent12 || 0 })),
+    lines: scShareLines(t).map(g => ({ label: g.label, pct: scPct(g), total: g.total, amount: g.amount })) };
+}
 function scLetterBtn(t) {
   // K2: the archived copy of the letter that was sent — a result made with 'NK-Abrechnung erstellen' (Dashboard) opens
   // that letter; any other result the Casa letter (a Dashboard letter set back to open and sent again here is not opened)
@@ -2964,9 +2989,10 @@ async function _scSendNow(key, btn, M, m0) {
   const reset = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader" aria-hidden="true"></i> Saving'; }
   if (SC._qy === undefined || SC._qy === Number(M.y)) clearTimeout(SC.saveTimer);   // C6: a change of another year waiting to be
+  { const r0 = scRecEnsure(M.y); (r0.tenants[t.key] = r0.tenants[t.key] || {}).as_sent = scAsSent(t); }   // Dec 2026: the figures of this letter
   try { await scSaveRec(scRecEnsure(M.y)); } catch (e) {}                             // saved stays (this letter can wait for the one before)
-  let pdf = null;
-  try { pdf = await nkLetterPdf(await scLetterData(M, t), scFileName(M, t)); } catch (e) { console.warn('[settlements] letter for archive', e); }
+  let pdf = null, pdfErr = null;
+  try { pdf = await nkLetterPdf(await scLetterData(M, t), scFileName(M, t)); } catch (e) { pdfErr = e; console.warn('[settlements] letter for archive', e); }
   const r = t.it.r;
   const resRow = { property_id: CASA_PROP_ID, kind: 'nk_tenant', year: M.y, period_from: t.from, period_to: t.to, app: 'casa', tenant_id: t.tenantId || null,
                    unit_label: t.room || null, tenant_name: t.name || null, direction: dir, amount: cxR(amountRec), result_date: date,
@@ -2986,28 +3012,34 @@ async function _scSendNow(key, btn, M, m0) {
     if (btn) { btn.disabled = false; btn.innerHTML = reset; }
     ctlSettlementInvalidate(); stRenderCasa(); return;
   }
-  if (pdf) await scArchive(M, t, pdf, { dir, amount: cxR(amountRec), addr: String(s.addr !== undefined ? s.addr : scAddrDefault(t).join('\n')) });
+  const unkept = await scArchive(M, t, pdf, { dir, amount: cxR(amountRec), addr: String(s.addr !== undefined ? s.addr : scAddrDefault(t).join('\n')) }, pdfErr);
   ctlSettlementInvalidate();
-  stSay('Marked as sent');
+  if (!unkept) stSay('Marked as sent');
   scSaveEnd(M.y, key, m0, 'next');
+  if (unkept) stSay(unkept);                                 // Dec 2026: said last — nothing covers it ("That was the last letter" neither)
 }
 async function scSendExtra(M, t, btn, m0) {
   const r0 = scRecEnsure(M.y), s = (r0.tenants[t.key] = r0.tenants[t.key] || {});   // C6: in the year it was tapped in (it can
   const dir = t.saldo > 0 ? 1 : t.saldo < 0 ? -1 : 0, date = s.date || cxToday();     // wait for a letter before it, the owner can go to another year meanwhile)
   if (btn) { btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader" aria-hidden="true"></i> Saving'; }
-  let pdf = null;
-  try { pdf = await nkLetterPdf(await scLetterData(M, t), scFileName(M, t)); } catch (e) { console.warn('[settlements] letter', e); }
+  let pdf = null, pdfErr = null;
+  try { pdf = await nkLetterPdf(await scLetterData(M, t), scFileName(M, t)); } catch (e) { pdfErr = e; console.warn('[settlements] letter', e); }
   const was = s.sent;                                        // C6: not saved → not sent (a later save must not write it)
   s.sent = { date, dir, amount: cxR(Math.abs(t.saldo)), via: dir ? scVia(t) : 'zahlung' };
+  s.as_sent = scAsSent(t);                                   // Dec 2026: the figures of this letter (its pop-up keeps them)
   try { await scSaveRec(scRecEnsure(M.y)); }
   catch (e) { if (was === undefined) delete s.sent; else s.sent = was; stSay('Saving failed — ' + (e.message || e)); return; }
-  if (pdf) await scArchive(M, t, pdf, { dir, amount: s.sent.amount, addr: String(s.addr !== undefined ? s.addr : scAddrDefault(t).join('\n')) });
-  stSay('Marked as sent');
+  const unkept = await scArchive(M, t, pdf, { dir, amount: s.sent.amount, addr: String(s.addr !== undefined ? s.addr : scAddrDefault(t).join('\n')) }, pdfErr);
+  if (!unkept) stSay('Marked as sent');
   scSaveEnd(M.y, t.key, m0, 'next');
+  if (unkept) stSay(unkept);                                 // Dec 2026: said last, as above
 }
-async function scArchive(M, t, pdf, x) {
-  if (SC.lettersMissing) { stSay('Marked as sent · run the archive SQL to keep a copy of the letter'); return; }
+/* Dec 2026: gives back what to say when the copy could not be kept ('' = kept) — the send says it last (was said here
+   and covered by "Marked as sent" at once). A letter that could not be drawn (pdf null) is not kept either: said too. */
+async function scArchive(M, t, pdf, x, pdfErr) {
+  if (SC.lettersMissing) return 'Marked as sent · run the archive SQL to keep a copy of the letter';
   try {
+    if (!pdf) throw pdfErr || new Error('PDF');
     const path = 'casa/' + M.y + '/' + Date.now() + '-' + pdf.name;
     const up = await _ctlSupa.storage.from(SC_BUCKET).upload(path, pdf.blob, { contentType: 'application/pdf', upsert: false });
     if (up.error) throw up.error;
@@ -3016,7 +3048,8 @@ async function scArchive(M, t, pdf, x) {
     const ins = await _ctlSupa.from(SC_LETTERS).insert(row).select().single();
     if (ins.error) throw ins.error;
     SC.letters.unshift(ins.data);
-  } catch (e) { console.warn('[settlements] archive', e); stSay('Marked as sent · the letter could not be archived (' + (e.message || e) + ')'); }
+    return '';
+  } catch (e) { console.warn('[settlements] archive', e); return 'Marked as sent · the letter could not be archived (' + (e.message || e) + ')'; }
 }
 async function scOpenLetter(id) {
   const L = SC.letters.find(l => String(l.id) === String(id)); if (!L) return;

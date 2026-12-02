@@ -966,11 +966,28 @@ function _rntHasKaltNKBetween(rec, from, to) {
     .concat(per.filter(p => ccRpIso(p.valid_from) > from && ccRpIso(p.valid_from) <= to));
   return modes.some(p => p.mode !== 'pauschal');
 }
+/* Dec 2026 (as Casa _tnKaltNKSpan, K2 52): the tenant's first Kalt + NK stretch between from and to → { from, to } ·
+   null: Pauschal only. Settlements keeps one line per stretch of equal rent type (Pauschal ↔ Kalt + NK), so the card's
+   NK, Documents and the link use that line (was the whole span: 'NK 01.01.–31.12.' for a Kalt + NK part 01.07.–31.12.,
+   and the link opened the Pauschal part). No rent history → Kalt + NK (as _rntHasKaltNKBetween). */
+function _rntKaltNKSpan(rec, from, to) {
+  const per = typeof ccRpFor === 'function' ? ccRpFor('rentals', rec.id) : [];
+  if (!per.length) return { from, to };
+  const kn = d => { const p = ccRpAt(per, d); return (p ? p.mode : 'kalt_nk') !== 'pauschal'; };
+  const dayBefore = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - 1); return x.toISOString().slice(0, 10); };
+  const days = [from].concat(per.map(p => ccRpIso(p.valid_from)).filter(d => d > from && d <= to)).sort();
+  let a = null;
+  for (const d of days) {
+    if (kn(d)) { if (a === null) a = d; }
+    else if (a !== null) return { from: a, to: dayBefore(d) };
+  }
+  return a === null ? null : { from: a, to };
+}
 /* NK periods that are due for this tenant — from the apartment's own Abrechnungszeitraum (Controlling) */
 function _rntNkDue(rec) {
   if (!rec || typeof ccNksDueFor !== 'function') return [];
   const apt = rec.apartment_id ? (appApartments || []).find(a => String(a.id) === String(rec.apartment_id)) : null;
-  return apt ? ccNksDueFor(rec, apt, (f, t) => _rntHasKaltNKBetween(rec, f, t)) : [];
+  return apt ? ccNksDueFor(rec, apt, (f, t) => _rntKaltNKSpan(rec, f, t)) : [];
 }
 function _rntNkHasOpen(tid) {
   if (_rntAllPauschal(tid)) return false;                                           // pauschal → no NK-Abrechnung

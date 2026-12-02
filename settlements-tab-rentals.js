@@ -82,7 +82,7 @@ const _srKind = k => SR_KINDS.find(x => x.k === k) || SR_KINDS.find(x => x.k ===
    the rule the save maps it with (_srCleanRec, _srHvSave4); was: only the saved copy, the open window kept the row's old ones
    until reopened. A saved row keeps no list name as its label (the save maps it), so saved records compute as before ·
    an automatic row (Grundsteuer, a receipt marked for the NK) is left out of the name rule: it counts by the kind it is
-   stored with (the sync stores it with its receipt name, a later save may map that name), so no stored record changes */
+   stored with (Dec 2026: the sync stores a receipt with the kind of its name while no letter is out; a save no longer maps it) */
 const _srByName = l => l ? SR_KINDS.find(x => x.l.toLowerCase() === String(l).toLowerCase()) || null : null;
 const _srNamed = p => p && p.label && !p.auto ? _srByName(p.label) : null;
 const _srKindOf = p => _srNamed(p) || _srKind(p.kind);
@@ -969,7 +969,9 @@ async function _srLetterBlob(c, it, rec, ts, x) {
     } finally { box.remove(); }
   });
 }
-/* Mark sent → keep the letter exactly as sent (storage "nk-letters" + table nk_letters) */
+/* Mark sent → keep the letter exactly as sent (storage "nk-letters" + table nk_letters).
+   Dec 2026: gives back what to say when the copy could not be kept ('' = kept) — Mark sent says it instead of
+   "Marked sent" (was said here and covered by "Marked sent" at once: the owner never saw it) */
 async function _srArchive(c, it, rec, ts, x, dir, amount) {
   try {
     const out = await _srLetterBlob(c, it, rec, ts, x);
@@ -984,7 +986,8 @@ async function _srArchive(c, it, rec, ts, x, dir, amount) {
     if (ins.error) throw ins.error;
     SR.letters = [ins.data].concat(SR.letters || []);
     if (typeof SC !== 'undefined' && SC.loaded) SC.letters.unshift(ins.data);
-  } catch (e) { console.warn('[settlements] archive', e); stSay('Marked sent · the letter could not be archived (' + (e.message || e) + ')'); }
+    return '';
+  } catch (e) { console.warn('[settlements] archive', e); return 'Marked sent · the letter could not be archived (' + (e.message || e) + ')'; }
 }
 
 function _srLetterData(c, it, rec, x, ts) {
@@ -1141,13 +1144,13 @@ async function _srSendNow(btn, got, key) {
     stRenderRentals(); return;
   }
   ctlSettlementInvalidate();
-  await _srArchive(c, it, rec, ts, x, dir, cxR(amountRec));
+  const unkept = await _srArchive(c, it, rec, ts, x, dir, cxR(amountRec));
   if (!SR.modal || SR.modal.view !== 'tenant' || _srShowsTen(c.ck, it.r.id, row.id)) {   // C6: not over another tenant's pop-up opened meanwhile
     SR.sel = { kind: 'ten', ck: c.ck, tid: String(row.id) };
     if (SR.modal && SR.modal.view === 'tenant') SR.modal.tid = String(row.id);
     SR.briefOpen = false;
   }
-  stSay('Marked sent');
+  stSay(unkept || 'Marked sent');
   _srBusy.delete(key);
   stRenderRentals();
 }
@@ -1350,7 +1353,7 @@ function _srAutoNkItems(c, zero, rec) {
     if (hit.length) { nBk++; hit.forEach(x => { gs += Number(x.grundsteuer) || 0; }); continue; }
     try { const r = ctlCostRows(c.p, y, m).rows.find(x => x.key === 'grundsteuer'); if (r && Number(r.soll)) { gs += Number(r.soll); nSoll++; } } catch (e) {}
   }
-  if (gs > 0.004) out.push({ auto: 'gs', kind: 'grundsteuer', label: 'Grundsteuer', amount: cxR(gs),
+  if (gs > 0.004) out.push({ auto: 'gs', kind: 'grundsteuer', u: true, label: 'Grundsteuer', amount: cxR(gs),
     src: nBk && nSoll ? 'booked in Controlling + from Rentals' : nBk ? 'booked in Controlling' : 'from Rentals · ' + nSoll + (nSoll === 1 ? ' quarter' : ' quarters') });
   // Nov 2026 · a Maintenance return is never an NK line of its own: its receipt counts at the net price (receipt −
   // its counted returns, settlements-returns.js) — also when only the receipt is marked for the NK
@@ -1363,7 +1366,12 @@ function _srAutoNkItems(c, zero, rec) {
   for (const o of (typeof stRetNetLines === 'function' ? stRetNetLines(SR.nkOt || [], z0) : (SR.nkOt || []))) {
     if (!mine(o)) continue;
     const d = _srD(o.invoice_date);
-    out.push({ auto: 'ot:' + o.id, kind: 'sonst', label: o.item || o.company || 'Cost', amount: cxR((Number(o.direction) === 1 ? -1 : 1) * (Number(o.amount) || 0)),
+    // Dec 2026 · a receipt named exactly like a cost of the list ('Heizkosten', 'Warmwasser' …) counts as that cost from the
+    // moment it comes in — in the window, the pop-up and the letter (was: as Sonstige by days until any save in the window
+    // mapped the name, so the letter depended on a save you never saw, and the list and the pop-up could differ). Only
+    // while no letter of this NK is out (the sync stops then), so all its letters use the same split.
+    const lab = o.item || o.company || 'Cost', nm = _srByName(lab);
+    out.push({ auto: 'ot:' + o.id, kind: nm ? nm.k : 'sonst', u: nm ? nm.u : true, label: nm ? nm.l : lab, amount: cxR((Number(o.direction) === 1 ? -1 : 1) * (Number(o.amount) || 0)),
                src: 'marked for the NK · ' + stDe(d) });
   }
   if (Array.isArray(zero)) z0.filter(mine).forEach(o => zero.push(o));
@@ -1376,8 +1384,8 @@ function _srRetPatchDraft() {
   try { if ((_srCardInfo4(c).rows || []).some(r => r.kind === 'ten' && r.st && r.st.res)) return; } catch (e) { return; }   // a letter went out
   const want = _srAutoNkItems(c, null, d).filter(w => /^ot:/.test(String(w.auto)));
   d.positions = (d.positions || []).filter(p => !/^ot:/.test(String(p.auto || '')) || want.some(w => w.auto === p.auto))
-    .map(p => { const w = /^ot:/.test(String(p.auto || '')) && want.find(x => x.auto === p.auto); return w ? Object.assign({}, p, { label: w.label, amount: w.amount, src: w.src }) : p; });
-  for (const w of want) if (!d.positions.some(p => p.auto === w.auto)) d.positions.push({ id: _srUid(), kind: w.kind, origin: 'nk', u: true, auto: w.auto, label: w.label, amount: w.amount, src: w.src, key: 'direkt' });
+    .map(p => { const w = /^ot:/.test(String(p.auto || '')) && want.find(x => x.auto === p.auto); return w ? Object.assign({}, p, { kind: w.kind, u: w.u, label: w.label, amount: w.amount, src: w.src }) : p; });
+  for (const w of want) if (!d.positions.some(p => p.auto === w.auto)) d.positions.push({ id: _srUid(), kind: w.kind, origin: 'nk', u: w.u, auto: w.auto, label: w.label, amount: w.amount, src: w.src, key: 'direkt' });
   _srAutoQueue();
 }
 let _srNkAutoBusy = false;
@@ -1414,10 +1422,10 @@ function _srNkAutoNext(c, rec) {
   const next = pos.filter(p => !p.auto || list.some(w => w.auto === p.auto)).map(p => {
     if (!p.auto) return p;
     const w = list.find(x => x.auto === p.auto);
-    return Object.assign({}, p, { label: w.label, amount: w.amount, src: w.src });
+    return Object.assign({}, p, { kind: w.kind, u: w.u, label: w.label, amount: w.amount, src: w.src });   // Dec 2026: + its type (a receipt renamed)
   });
-  for (const w of list) if (!pos.some(p => p.auto === w.auto)) next.push({ id: _srUid(), kind: w.kind, origin: 'nk', u: true, auto: w.auto, label: w.label, amount: w.amount, src: w.src, key: 'direkt' });
-  const sig = x => JSON.stringify((x || []).filter(p => p.auto).map(p => [p.auto, p.label, p.amount, p.src, p.nk !== false]));
+  for (const w of list) if (!pos.some(p => p.auto === w.auto)) next.push({ id: _srUid(), kind: w.kind, origin: 'nk', u: w.u, auto: w.auto, label: w.label, amount: w.amount, src: w.src, key: 'direkt' });
+  const sig = x => JSON.stringify((x || []).filter(p => p.auto).map(p => [p.auto, p.kind, p.u !== false, p.label, p.amount, p.src, p.nk !== false]));
   return sig(next) === sig(pos) ? null : next;
 }
 function _srWegSync(infos) {
@@ -1666,7 +1674,7 @@ function _srTenLine(c, r, noAmt) {
   const say = said || (kt ? (Math.abs(v) < 0.005 ? 'you pay back ' + stEur(kt.E) + ' (Kaution)' : 'kept ' + stEur(kt.E) + ' of the Kaution · ' + (kt.T > 0.004 ? 'pays you ' + stEur(kt.T) : kt.T < -0.004 ? 'gets ' + stEur(-kt.T) + ' back' : 'nothing to transfer'))
     : v === null ? 'waiting for the Jahresabrechnung' : Math.abs(v) < 0.005 ? 'balanced' : v > 0 ? 'pays you ' + stEur(v) : 'gets ' + stEur(-v) + ' back');
   const tone = kt && Math.abs(v) < 0.005 ? 'neg' : v === null || Math.abs(v) < 0.005 ? '' : v > 0 ? 'pos' : 'neg';
-  const chip = r.k === 'open' ? ['send', 'letter ready'] : r.k === 'sent' ? ['wait', 'sent'] : r.k === 'settled' ? ['done', r.skipped ? 'skipped' : 'settled'] : ['grey', 'waiting'];
+  const chip = r.k === 'open' ? ['send', 'to send'] : r.k === 'sent' ? ['wait', 'sent'] : r.k === 'settled' ? ['done', r.skipped ? 'skipped' : 'settled'] : ['grey', 'waiting'];
   return '<button class="sc-row sr5-ln sr5-tl" data-sr="openTen" data-k="' + stEsc(c.ck) + '" data-id="' + stEsc(String(r.it.r.id)) + '">' +
     '<span class="sr5-ini">' + stEsc(_srInit(r.name)) + '</span>' +
     '<span class="sc-row__m"><span class="sc-row__n">' + stEsc(r.name) + '</span><span class="sc-row__s">' + (r.skipped || (noAmt && v !== null) ? '' : '<b class="sr5-tl__v ' + tone + '">' + stEsc(say) + '</b> · ') + stEsc(per) + '</span></span>' +
@@ -1682,7 +1690,7 @@ function _srNkSummary(info) {
     return v === null ? '' : v > 0 ? 'Nachzahlung ' + stEur(v) : v < 0 ? 'Guthaben ' + stEur(-v) : 'balanced'; };
   const say = T.length === 1 ? [T[0].name, money(T[0])].filter(Boolean).join(' · ')
     : T.length + ' tenants · ' + [open ? open + ' to send' : '', sent ? sent + ' sent' : '', done ? done + ' settled' : ''].filter(Boolean).join(' · ');
-  const chip = open ? ['send', T.length === 1 ? 'letter ready' : 'to send'] : sent ? ['wait', 'sent'] : ['done', 'settled'];
+  const chip = open ? ['send', 'to send'] : sent ? ['wait', 'sent'] : ['done', 'settled'];
   return { say, chip, tone: '' };
 }
 /* ── History of one Wohnung: every year since the purchase ── */
@@ -1976,7 +1984,7 @@ async function _srAutoFlush() { if (_srAutoT) { clearTimeout(_srAutoT); await _s
 function _srCleanRec(d, c) {
   const clean = JSON.parse(JSON.stringify(d)); delete clean._ck;
   clean.positions = (clean.positions || []).filter(p => p.kind && (_srNum(p.amount) !== null || _srUnitAmt(clean, Object.assign({}, p, { amount: null }), c.apt) !== null))
-    .map(p => { if (p.label) { const k = _srByName(p.label); if (k) { p.kind = k.k; p.u = k.u; p.label = null; } } return p; });   // K2 (24): one rule with _srNamed
+    .map(p => { if (p.label && !p.auto) { const k = _srByName(p.label); if (k) { p.kind = k.k; p.u = k.u; p.label = null; } } return p; });   // K2 (24): one rule with _srNamed (Dec 2026: not an automatic row)
   if (!clean.weg_direction) { clean.weg_amount = null; clean.weg_due = null; }
   if (clean.weg_direction && !clean.weg_via) clean.weg_via = 'zahlung';
   clean.keys = Object.assign({}, clean.keys || {}, { ja_v: 2 });
@@ -2151,7 +2159,7 @@ function _srNkTens(c, d, rec, hvReady) {
     const res = o ? '<b>' + stEur(Math.max(0, o.onYou)) + '</b><small>' + (o.onYou >= 0 ? 'on you' : 'covered') + '</small>'
       : v === null ? '' : '<b class="' + (v > 0 ? 'is-g' : v < 0 ? '' : 'is-z') + '">' + stEur(Math.abs(v)) + '</b><small>' + (v > 0 ? 'pays you' : v < 0 ? 'gets back' : 'balanced') + '</small>';   // Nov 2026: your side
     const pill = ti.kind === 'pausch' ? (ti.skipped ? ['ok', 'no NK'] : ['grey', 'Pauschal']) : ti.kind === 'unlinked' ? ['grey', 'no tenant'] :
-      ti.skipped ? ['grey', 'skipped'] : ti.k === 'settled' ? ['ok', 'settled'] : ti.k === 'sent' ? ['beige', 'sent ' + stDM(ti.st.res.date)] : ti.k === 'open' ? ['beige', 'letter ready'] : ['grey', 'waiting'];
+      ti.skipped ? ['grey', 'skipped'] : ti.k === 'settled' ? ['ok', 'settled'] : ti.k === 'sent' ? ['beige', 'sent ' + stDM(ti.st.res.date)] : ti.k === 'open' ? ['beige', 'to send'] : ['grey', 'waiting'];
     const sub = stDM(ti.l.from) + '–' + stDate(ti.l.to) + ' · ' + _srCnt(_srDays(ti.l.from, ti.l.to), 'day', 'days') + (ti.skipped ? ' · tap to undo' : '');
     const act = ti.kind === 'pausch' && !ti.skipped ? 'data-sr="nd" data-id="' + stEsc(id) + '"' : ti.kind === 'ten' ? 'data-sr="openTen" data-k="' + stEsc(c.ck) + '" data-id="' + stEsc(id) + '"' : '';
     const sub2 = o ? 'Pauschal · NK share ' + stEur(o.share) + ' − davon NK ' + stEur(o.covered) + (ti.skipped ? '' : ' · tap to mark as no NK')
@@ -2572,7 +2580,7 @@ async function _srHvSave4(btn, thenView) {
   // custom rows: match a catalogue name, else keep as "Sonstige"
   d.positions = (d.positions || []).filter(p => p.kind && (_srNum(p.amount) !== null || _srUnitAmt(d, Object.assign({}, p, { amount: null }), c.apt) !== null))
     .map(p => {
-      if (p.label) { const k = _srByName(p.label); if (k) { p.kind = k.k; p.u = k.u; p.label = null; } }   // K2 (24): one rule with _srNamed
+      if (p.label && !p.auto) { const k = _srByName(p.label); if (k) { p.kind = k.k; p.u = k.u; p.label = null; } }   // K2 (24): one rule with _srNamed (Dec 2026: not an automatic row)
       return p;
     });
   if (!d.period_from || !d.period_to || d.period_to < d.period_from) { stSay('Period: “to” is before “from”'); return; }
