@@ -358,11 +358,11 @@ function _renderRentalMietvertragHTML(d) {
     .inv-list__qty { flex:0 0 auto; font-variant-numeric:tabular-nums; color:#4a4540; }
     .inv-list__empty { font-family:'Lato',sans-serif; font-size:10px; color:#6b645c; padding-top:6px; }
     .inv-table { width:100%; border-collapse:collapse; margin-top:6px; }
-    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; }
+    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; white-space:nowrap; }
     .inv-table td { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:#1a1a1a; padding:3.5px 0; line-height:1.55; }
     .comment-label { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.13em; text-transform:uppercase; color:#4a4540; margin-top:48px; padding-bottom:5px; border-bottom:0.7px solid #c9c2b8; }
     .comment-line { border-bottom:0.6px solid #c9c2b8; height:26px; margin-top:2px; }
-    .sig-block { margin-top:52px; display:flex; justify-content:space-between; }
+    .sig-block { margin-top:52px; display:flex; flex-wrap:wrap; justify-content:space-between; }   /* Dec 2026: Mieter 2 / 3 on a second row */
     .sig-col { width:44%; }
     .sig-date-label { font-family:'Lato',sans-serif; font-size:9px; font-weight:400; color:#6b645c; margin-bottom:4px; }
     .sig-prefill { font-family:'Lato',Georgia,serif; font-size:10px; font-style:italic; font-weight:400; color:#2b2722; margin-bottom:4px; line-height:1.4; }
@@ -466,7 +466,7 @@ function _renderRentalMietvertragHTML(d) {
 
   // Betriebskosten — now sits on page 2, below Bankverbindung (visually separated)
   const betriebskostenBlock = `
-    ${sec('Betriebskosten gem. \u00a7\u00a71,\u00a02 BetrKV',true,false)}
+    ${sec('Betriebskosten gem. \u00a7\u00a7\u00a01,\u00a02 BetrKV',true,false)}
     <p class="nk-intro">Neben der Kaltmiete trägt der Mieter anteilig folgende Betriebskosten gemäß §§\u00a01,\u00a02 BetrKV in ihrer jeweils geltenden Fassung. Umlageschlüssel: wie in der Jahresabrechnung der Eigentümergemeinschaft (\u00a7\u00a0556a Abs.\u00a03 BGB), sonst nach Wohnfläche; verbrauchsabhängige Kosten nach Verbrauch. Heizung und Warmwasser werden nach den Vorschriften der Heizkostenverordnung abgerechnet. Entstehen nach Vertragsschluss neue Betriebskosten i.\u202fS.\u202fd. BetrKV, können diese vom Vermieter auf den Mieter umgelegt werden.</p>
     <div class="nk-grid">${nkRows}</div>`;
 
@@ -539,10 +539,12 @@ function _renderRentalMietvertragHTML(d) {
   const page4 = `<div class="pdf-page page">
   ${hdr(d.zimmerName)}${ftr(4)}
   <div class="content">
+    <div class="sigwrap"><!-- Dec 2026: Anmerkungen + signatures move to a next page together (as Casa .sigwrap) -->
     <div class="comment-label">Sonstige Anmerkungen</div>
     <div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div><div class="comment-line"></div>
     ${sigBlock()}
+    </div>
   </div>
 </div>`;
 

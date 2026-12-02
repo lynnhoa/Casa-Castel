@@ -186,8 +186,9 @@ function _ccPageLimit(shot, sec, k, n) {
    Every PDF page is a fixed A4 block; text that does not fit used to be cut
    off at the bottom (Verwendungszweck, rent lines, Mietzeit with 2–3 tenants,
    long inventory lists). Before rendering, each page is measured:
-   · what does not fit moves on — to the top of the next page if it fits there,
-     otherwise onto a new page with the same header and footer;
+   · what does not fit moves on — to the top of the next page (what then no longer
+     fits there moves on in turn), or onto a new page with the same header and
+     footer when there is no next page or it starts a part of its own (Anlage);
    · a section moves together with its heading (never a heading alone at the
      bottom), so bank details or signatures are not torn apart;
    · long tables (inventory, meters) continue on the next page, header repeated;
@@ -214,10 +215,6 @@ function _ccBottom(el) {
   });
   return b;
 }
-function _ccOverflowing(content) {
-  const limit = _ccFlowLimit(content);
-  return _ccFlowKids(content).some(k => _ccBottom(k) > limit + 0.5);
-}
 // A block taller than what is left on the page and nothing else can move (one long
 // paragraph, one big wrapper): split it — a wrapper at its first part that does not
 // fit, a text at the last sentence (else word) that still fits. Returns the
@@ -242,6 +239,16 @@ function _ccSplitBlock(el, limit) {
   }
   return _ccSplitText(el, limit);
 }
+// Every text line of a block above the line (3 px: the font's own line box, as in the cut check)
+function _ccTextFits(el, limit) {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (!n.textContent.trim()) continue;
+    const r = document.createRange(); r.selectNodeContents(n);
+    for (const rc of r.getClientRects()) if (rc.height > 0 && rc.bottom > limit + 3) return false;
+  }
+  return true;
+}
 function _ccSplitText(el, limit) {
   const texts = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
   while ((n = w.nextNode())) if (n.textContent.trim()) texts.push(n);
@@ -254,7 +261,10 @@ function _ccSplitText(el, limit) {
   while (lo < hi) { const mid = (lo + hi) >> 1; if (below(t, mid)) hi = mid; else lo = mid + 1; }
   const txt = t.textContent;
   let cut = -1;
-  for (let i = lo; i > 0; i--) { if (/[.;:!?]/.test(txt[i - 1]) && /\s/.test(txt[i] || ' ')) { cut = i; break; } }   // sentence end
+  // Dec 2026: a typed line break first (one entry of a list stays whole: not "… auf ca." / "40 cm …"), if one is near
+  if (/^pre/.test(getComputedStyle(t.parentElement).whiteSpace))
+    for (let i = lo; i > 0 && i > lo - 600; i--) { if (txt[i - 1] === '\n') { cut = i; break; } }
+  if (cut <= 0) for (let i = lo; i > 0; i--) { if (/[.;:!?]/.test(txt[i - 1]) && /\s/.test(txt[i] || ' ')) { cut = i; break; } }   // sentence end
   if (cut <= 0) for (let i = lo; i > 0; i--) { if (/\s/.test(txt[i - 1])) { cut = i; break; } }                        // else a word
   if (cut <= 0 && ti === 0) return null;                // nothing fits on this page at all
   const r = document.createRange();
@@ -349,21 +359,57 @@ function _ccCanReceive(content) {
   if (first.matches('.doc-title')) return false;                         // a new document part
   return !/^\s*Anlage/i.test(first.textContent || '');                  // an annex starts its own page
 }
+/* Dec 2026 · when blocks are moved to the top of a page:
+   _ccHandOverFirst — the page's old first block keeps no "x--first" class that gave it LESS space above (a heading or §
+     planned to open the page sat glued to what is now in front of it); a "--first" that gives more space (the first §
+     after a list) stays.
+   _ccOpensPage — the moved block that now opens the page gets its kind's page-start spacing ("x--first" where the
+     template makes it smaller) and no extra inline space above it (the Übergabe's Schlüsselübergabe has 64 px) —
+     never more space than it had. */
+const _ccTopOf = el => parseFloat(getComputedStyle(el).marginTop) || 0;
+function _ccHandOverFirst(oldFirst) {
+  if (!oldFirst || !oldFirst.classList) return;
+  [...oldFirst.classList].filter(c => /--first$/.test(c)).forEach(c => {
+    const was = _ccTopOf(oldFirst);
+    oldFirst.classList.remove(c);
+    if (_ccTopOf(oldFirst) <= was) oldFirst.classList.add(c);
+  });
+}
+function _ccOpensPage(el) {
+  if (!el || !el.classList) return;
+  const was = _ccTopOf(el), inline = el.style.marginTop;
+  if (inline) el.style.marginTop = '';
+  [...el.classList].filter(c => !/--/.test(c)).forEach(c => {
+    const f = c + '--first';
+    if (el.classList.contains(f)) return;
+    const before = _ccTopOf(el);
+    el.classList.add(f);
+    if (_ccTopOf(el) >= before) el.classList.remove(f);
+  });
+  if (inline && _ccTopOf(el) > was) el.style.marginTop = inline;
+}
+/* Dec 2026 · what moves on goes to the top of the next page, and what then no longer fits there flows on from that page
+   in turn (the loop in ccFlowPages comes to it next) — no page that holds only the moved part (§ 7 alone on a page, two
+   meter rows alone on a page). A new page only when there is no next page or it starts a part of its own (an Anlage, a
+   new document). */
 function _ccPlaceAfter(container, pg, moved) {
   const pages = [...container.querySelectorAll('.pdf-page')];
   const next = pages[pages.indexOf(pg) + 1];
   const nextContent = next && next.querySelector(':scope > .content');
   if (nextContent && _ccCanReceive(nextContent)) {
+    const oldFirst = _ccFlowKids(nextContent)[0];
     const anchor = nextContent.firstChild;
     moved.forEach(m => nextContent.insertBefore(m, anchor));
-    if (!_ccOverflowing(nextContent)) return;
-    moved.forEach(m => m.remove());                                      // does not fit there → new page
+    _ccHandOverFirst(oldFirst);
+    _ccOpensPage(moved[0]);
+    return;
   }
   const np = pg.cloneNode(true);
   const npc = np.querySelector(':scope > .content');
   npc.innerHTML = '';
   moved.forEach(m => npc.appendChild(m));
   pg.after(np);
+  _ccOpensPage(moved[0]);
 }
 function _ccRenumberPages(container) {
   const pages = [...container.querySelectorAll('.pdf-page')];
@@ -457,12 +503,14 @@ async function ccFlowPages(container) {
   if (!container) return;
   await ccPdfStylesReady(container);
   let guard = 0;
-  for (let i = 0; i < container.querySelectorAll('.pdf-page').length && guard < 200; i++) {
+  // at most 200 moves + 4 per page (Dec 2026: a move can flow on through every later page)
+  const room = () => guard < 200 + 4 * container.querySelectorAll('.pdf-page').length;
+  for (let i = 0; i < container.querySelectorAll('.pdf-page').length && room(); i++) {
     const pg = container.querySelectorAll('.pdf-page')[i];
     const content = pg.querySelector(':scope > .content');
     if (!content) continue;
     content.style.overflowWrap = 'anywhere';            // a very long word / e-mail wraps instead of running off the page
-    for (let round = 0; round < 40 && guard < 200; round++, guard++) {
+    for (let round = 0; round < 40 && room(); round++, guard++) {
       const limit = _ccFlowLimit(content);
       const kids = _ccFlowKids(content);
       const idx = kids.findIndex(k => _ccBottom(k) > limit + 0.5);
@@ -489,8 +537,19 @@ async function ccFlowPages(container) {
         if (start === 0 || (limit - kids[start].getBoundingClientRect().top) > pageH * 0.5) start = idx;
         while (start > 0 && kids[start - 1].matches(CC_FLOW_HEADINGS)) start--;   // never leave a heading alone
         if (start === 0) {
-          if (kids.length > 1 && idx > 0) start = idx;                       // page starts with this section
-          else {                                                             // one block taller than the page: split it
+          if (kids.length > 1 && idx > 0) {                                  // page starts with this section
+            // Dec 2026: only its heading(s) stand before it, so moving it on would leave the heading alone on this
+            // page (a long "Allgemeine Bemerkungen") — it is split here instead, under its heading
+            if (kids.slice(0, idx).every(k => k.matches(CC_FLOW_HEADINGS))) {
+              const cont = _ccSplitBlock(el, limit);
+              if (cont) moved = [cont, ...kids.slice(idx + 1)];
+              else if (_ccBottom(el) - limit <= 6 && _ccTextFits(el, limit)) {   // all its text fits, only the empty
+                moved = kids.slice(idx + 1);                                     // line space below reaches past the
+                if (!moved.length) break;                                        // line: it stays, what follows moves
+              }
+            }
+            if (!moved) start = idx;
+          } else {                                                             // one block taller than the page: split it
             const cont = _ccSplitBlock(el, limit);
             if (!cont) break;
             moved = [cont, ...kids.slice(idx + 1)];

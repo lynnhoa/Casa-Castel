@@ -208,7 +208,7 @@ const CSS = `
 .cc-ct .clause__body { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:${BODY}; line-height:1.55; }
 .cc-ct .nutzung { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:${BODY}; line-height:1.55; margin-top:7px; margin-bottom:16px; }
 .cc-ct .inv-table { width:100%; border-collapse:collapse; margin-top:6px; }
-.cc-ct .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:${LABEL}; border-bottom:0.6px solid ${RULE}; padding:3px 0 4px; text-align:left; }
+.cc-ct .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:${LABEL}; border-bottom:0.6px solid ${RULE}; padding:3px 0 4px; text-align:left; white-space:nowrap; }
 .cc-ct .inv-table td { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:${INK}; padding:3.5px 0; line-height:1.55; }
 .cc-ct .comment-label { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.13em; text-transform:uppercase; color:${LABEL}; margin-top:40px; padding-top:2px; padding-bottom:5px; border-bottom:0.7px solid ${RULE}; }
 .cc-ct .content > .sigwrap:first-child .comment-label { margin-top:0; }

@@ -74,10 +74,12 @@ function _buildGewerbeMietvertragData(apt, s, {
   // Staffel dates (S1 + S3)
   const staffelnBuilt = [];
   if ((szenario === 'S1' || szenario === 'S3') && staffelAn && mietendeRaw) {
-    const intervall = 1; // from staffeln data or default
-    staffeln.forEach((st, i) => {
-      const betrag = Number(st.betrag) || 0;
-      if (betrag > 0 && st.datum) staffelnBuilt.push({ datum: st.datum, betrag });   // Oct 2026: a step without an amount is never printed (no "0,00 €")
+    // Dec 2026 · S3: the steps are the rent DURING the extension (§ 3) — a step dated after its end is not printed
+    const lastDay = szenario === 'S3' && verlaengerungJahre && term.verlBis ? term.verlBis : null;
+    const isoOf = s => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(s || '').trim()); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+    staffeln.forEach(st => {
+      const betrag = Number(st.betrag) || 0, iso = isoOf(st.datum);
+      if (betrag > 0 && iso && !(lastDay && iso > lastDay)) staffelnBuilt.push({ datum: st.datum, betrag });   // Oct 2026: a step without an amount is never printed (no "0,00 €")
     });
   }
 
@@ -104,7 +106,8 @@ function _buildGewerbeMietvertragData(apt, s, {
 
   // Schlüssel
   const sk = apt.schlussel || {};
-  const schluessel = `Haustür\u00a0\u00d7${sk.haustuerschluessel??1}\u00a0\u00b7\u00a0Mietfläche\u00a0\u00d7${sk.wohnungsschluessel??1}`;
+  const schluessel = `Haustür\u00a0\u00d7${sk.haustuerschluessel??1}\u00a0\u00b7\u00a0Mietfläche\u00a0\u00d7${sk.wohnungsschluessel??1}`
+    + (Number(sk.briefkastenschluessel) > 0 ? `\u00a0\u00b7\u00a0Briefkasten\u00a0\u00d7${sk.briefkastenschluessel}` : '');   // Dec 2026: as Wohnung / Kurzzeit
 
   return {
     // Vermieter
@@ -193,9 +196,9 @@ function _renderGewerbeMietvertragHTML(d) {
     .page { position:relative; width:793.71px; height:1122.52px; background:#ffffff; overflow:hidden; }
     .hdr { position:absolute; top:0; left:0; right:0; height:83.15px; background:#f0e8da; display:flex; align-items:center; justify-content:space-between; padding:0 80px; }
     .hdr__wordmark { font-family:'Playfair Display',serif; font-size:26px; font-weight:400; color:#6e5128; letter-spacing:0.05em; line-height:1; }
-    .hdr__room { text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
+    .hdr__room { text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:4px; min-width:0; max-width:45%; margin-left:24px; }   /* Dec 2026: a long Nutzungszweck never squeezes the name */
     .hdr__room-label { font-family:'Lato',sans-serif; font-size:7px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:#8a6535; line-height:1; }
-    .hdr__room-name { font-family:'Playfair Display',serif; font-size:12px; font-weight:400; color:#6e5128; line-height:1; }
+    .hdr__room-name { font-family:'Playfair Display',serif; font-size:12px; font-weight:400; color:#6e5128; line-height:1; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:3px 0; margin:-3px 0; }   /* in full on page 1 and in § 2 · padding: room for g, p, Ä inside the clip, same place */
     .ftr { position:absolute; left:80px; right:80px; bottom:32px; }
     .ftr__rule { border:none; border-top:0.6px solid #c9c2b8; margin-bottom:7px; }
     .ftr__row { display:flex; justify-content:space-between; font-family:'Lato',sans-serif; font-size:8px; font-weight:400; color:#6b645c; line-height:1; }
@@ -225,7 +228,7 @@ function _renderGewerbeMietvertragHTML(d) {
     .clause__title { font-family:'Lato',sans-serif; font-size:12px; font-weight:700; color:#4a4540; margin-bottom:2px; line-height:1.4; }
     .clause__body { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:#2b2722; line-height:1.55; }
     .inv-table { width:100%; border-collapse:collapse; margin-top:6px; }
-    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; }
+    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; white-space:nowrap; }
     .inv-table td { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:#1a1a1a; padding:3.5px 0; line-height:1.55; }
     .comment-label { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.13em; text-transform:uppercase; color:#4a4540; margin-top:32px; padding-bottom:5px; border-bottom:0.7px solid #c9c2b8; }
     .comment-line { border-bottom:0.6px solid #c9c2b8; height:26px; margin-top:2px; }
@@ -520,20 +523,20 @@ function _renderGewerbeMietvertragHTML(d) {
       h += 11 + estH(p);
       return `<div class="clause" style="margin-top:5px"><div class="clause__body">${p}</div></div>`;
     });
-    blocks.push({ html: parts.join('\n    '), h });
+    blocks.push({ html: `<div class="clause-grp">${parts.join('\n    ')}</div>`, h });   // Dec 2026: one block per § — the page flow never splits a § between its paragraphs
   });
 
   // Betriebskosten intro block (leads clause pages, kept together)
-  const bkHtml = `${sec('Betriebskosten gem. \u00a7\u00a71,\u00a02 BetrKV',true,true)}
+  const bkHtml = `${sec('Betriebskosten gem. \u00a7\u00a7\u00a01,\u00a02 BetrKV',true,true)}
     <p class="nk-intro">Neben der Nettokaltmiete tr\u00e4gt der Mieter anteilig folgende Betriebskosten gem\u00e4\u00df \u00a7\u00a7\u00a01,\u00a02 BetrKV. Verwaltungskosten sind im Gewerbemietverh\u00e4ltnis umlagef\u00e4hig. Die Abrechnung erfolgt j\u00e4hrlich; der Mieter erh\u00e4lt die Abrechnung sp\u00e4testens zw\u00f6lf Monate nach Ende des Abrechnungszeitraums.</p>
     <div class="nk-grid">${nkRows}</div>`;
   const bkHeight = 40 + 100 + Math.ceil((NK_ITEMS.length) / 2) * 19 + 44;
 
   // Signature block (trails, kept together)
-  const sigHtml = `<div class="comment-label">Sonstige Anmerkungen</div>
+  const sigHtml = `<div class="sigwrap"><!-- Dec 2026: Anmerkungen + signatures move to a next page together (as Casa .sigwrap) --><div class="comment-label">Sonstige Anmerkungen</div>
     <div class="comment-line"></div><div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div><div class="comment-line"></div><div class="comment-line"></div>
-    ${sigBlock()}`;
+    ${sigBlock()}</div>`;
   const sigHeight = 90 + 84 + ((d.hasMieter2 || d.hasMieter3) ? 250 : 150);
 
   // ═══ FIXED PAGE PLAN (title-based; robust gegen §-Nummern-Shift) ═══════════

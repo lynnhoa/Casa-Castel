@@ -62,7 +62,9 @@
      Oct 2026: the text keeps the labels' baseline (24px line box) and the line sits 4px lower
      (padding-bottom), so filled-in text never touches the line. */
   function line(value, flex) {
-    return `<span style="flex:${flex || 1};min-width:0;display:block;box-sizing:content-box;height:24px;line-height:24px;border-bottom:0.8px solid #1a1a1a;padding:0 0 4px 6px;font-weight:400;white-space:nowrap;overflow:hidden;">${value ? esc(value) : ''}</span>`;
+    // Dec 2026: a filled-in value longer than its line (a long double name) wraps onto a second line, it is never cut off
+    const box = value ? 'min-height:24px;overflow-wrap:anywhere;' : 'height:24px;white-space:nowrap;overflow:hidden;';
+    return `<span style="flex:${flex || 1};min-width:0;display:block;box-sizing:content-box;${box}line-height:24px;border-bottom:0.8px solid #1a1a1a;padding:0 0 4px 6px;font-weight:400;">${value ? esc(value) : ''}</span>`;
   }
   function hint(text, left) {
     return `<div style="font-size:9.5px;font-weight:300;color:#8a8580;margin:3px 0 14px ${left || 0}px;">${text}</div>`;
