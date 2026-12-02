@@ -1746,7 +1746,7 @@ html #contractBody .cc-seg--mieter{display:none !important}
 .ccf-seg button{flex:1;min-height:38px;border:none;background:transparent;font-family:inherit;font-size:13px;color:var(--cc-taupe);cursor:pointer}
 .ccf-seg button+button{border-left:var(--cc-border)}
 .ccf-seg[data-mode="pauschal"] button[data-v="pauschal"],.ccf-seg[data-mode="kalt_nk"] button[data-v="kalt_nk"]{background:var(--cc-ink);color:var(--cc-white);font-weight:500}
-.ccf-warm{display:flex;justify-content:space-between;align-items:baseline;padding:8px 0 4px;border-top:var(--cc-border);font-size:12px;color:var(--cc-taupe)}
+.ccf-warm{display:flex;justify-content:space-between;align-items:baseline;padding:8px 0 4px;font-size:12px;color:var(--cc-taupe)}   /* Dec 2026: no divider line above (owner) */
 .ccf-warm #rc-warm{font-size:14px;font-weight:500;color:var(--cc-charcoal)}
 .ccf-hint{margin:4px 0 0;font-size:11.5px;line-height:1.45;color:var(--cc-taupe)}
 .ccf-kaution-hint{font-size:11.5px;line-height:1.45;color:#7A5A2A;margin:-8px 0 14px}
