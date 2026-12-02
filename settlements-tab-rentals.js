@@ -2070,7 +2070,7 @@ function _srNkView(c) {
       if (p.auto) {                                            // Nov 2026: came in by itself (Grundsteuer, a cost marked for the NK) — untick to leave it out
         const gone = _srGsOut(p, d), on = p.nk !== false && !gone;   // K2 #62: replaced by a Grundsteuer you typed → struck through, stays in place
         return '<div class="ct-r ct-r--nk ct-r--auto' + (on ? '' : ' is-off') + '"><label class="ct-l"><input type="checkbox" class="ct-cb" data-src="innk" data-i="' + i + '"' + (on ? ' checked' : '') + (gone ? ' disabled' : '') + '/>' +
-          '<span class="ct-lab">' + stEsc(p.label || 'Cost') + ' <small class="ct-src">' + stEsc(p.src || '') + '</small></span></label>' +
+          '<span class="ct-lab">' + stEsc(p.label || (p.kind && p.kind !== 'sonst' ? _srKind(p.kind).l : 'Cost')) + ' <small class="ct-src">' + stEsc(p.src || '') + '</small></span></label>' +
           '<span class="ct-ro">' + stEur(_srSigned(p, _srNum(p.amount) || 0)) + '</span></div>' + retRows(p);
       }
       const k = _srKind(p.kind);                               // K2 #62: a cost you typed is always yours to rename (never "from Rentals")
