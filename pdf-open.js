@@ -239,6 +239,16 @@ function _ccSplitBlock(el, limit) {
   }
   return _ccSplitText(el, limit);
 }
+// Every text line of a block above the line (3 px: the font's own line box, as in the cut check)
+function _ccTextFits(el, limit) {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (!n.textContent.trim()) continue;
+    const r = document.createRange(); r.selectNodeContents(n);
+    for (const rc of r.getClientRects()) if (rc.height > 0 && rc.bottom > limit + 3) return false;
+  }
+  return true;
+}
 function _ccSplitText(el, limit) {
   const texts = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
   while ((n = w.nextNode())) if (n.textContent.trim()) texts.push(n);
@@ -251,7 +261,10 @@ function _ccSplitText(el, limit) {
   while (lo < hi) { const mid = (lo + hi) >> 1; if (below(t, mid)) hi = mid; else lo = mid + 1; }
   const txt = t.textContent;
   let cut = -1;
-  for (let i = lo; i > 0; i--) { if (/[.;:!?]/.test(txt[i - 1]) && /\s/.test(txt[i] || ' ')) { cut = i; break; } }   // sentence end
+  // Dec 2026: a typed line break first (one entry of a list stays whole: not "… auf ca." / "40 cm …"), if one is near
+  if (/^pre/.test(getComputedStyle(t.parentElement).whiteSpace))
+    for (let i = lo; i > 0 && i > lo - 600; i--) { if (txt[i - 1] === '\n') { cut = i; break; } }
+  if (cut <= 0) for (let i = lo; i > 0; i--) { if (/[.;:!?]/.test(txt[i - 1]) && /\s/.test(txt[i] || ' ')) { cut = i; break; } }   // sentence end
   if (cut <= 0) for (let i = lo; i > 0; i--) { if (/\s/.test(txt[i - 1])) { cut = i; break; } }                        // else a word
   if (cut <= 0 && ti === 0) return null;                // nothing fits on this page at all
   const r = document.createRange();
@@ -524,8 +537,19 @@ async function ccFlowPages(container) {
         if (start === 0 || (limit - kids[start].getBoundingClientRect().top) > pageH * 0.5) start = idx;
         while (start > 0 && kids[start - 1].matches(CC_FLOW_HEADINGS)) start--;   // never leave a heading alone
         if (start === 0) {
-          if (kids.length > 1 && idx > 0) start = idx;                       // page starts with this section
-          else {                                                             // one block taller than the page: split it
+          if (kids.length > 1 && idx > 0) {                                  // page starts with this section
+            // Dec 2026: only its heading(s) stand before it, so moving it on would leave the heading alone on this
+            // page (a long "Allgemeine Bemerkungen") — it is split here instead, under its heading
+            if (kids.slice(0, idx).every(k => k.matches(CC_FLOW_HEADINGS))) {
+              const cont = _ccSplitBlock(el, limit);
+              if (cont) moved = [cont, ...kids.slice(idx + 1)];
+              else if (_ccBottom(el) - limit <= 6 && _ccTextFits(el, limit)) {   // all its text fits, only the empty
+                moved = kids.slice(idx + 1);                                     // line space below reaches past the
+                if (!moved.length) break;                                        // line: it stays, what follows moves
+              }
+            }
+            if (!moved) start = idx;
+          } else {                                                             // one block taller than the page: split it
             const cont = _ccSplitBlock(el, limit);
             if (!cont) break;
             moved = [cont, ...kids.slice(idx + 1)];
