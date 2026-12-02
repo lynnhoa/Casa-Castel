@@ -1,6 +1,7 @@
 /* ─────────────────────────────────────────────────────────────
    REAL ESTATE MANAGEMENT — PDF OPEN + GENERATOR DRAFTS
-   pdf-open.js   (loaded by landlord.html and rentals-index.html)
+   pdf-open.js   (loaded by landlord.html, rentals-index.html, settlements.html,
+                  maintenance.html and controlling.html)
 
    WHY THIS FILE EXISTS
    The old PDF code moved the app page itself to the PDF (pdf.save /
@@ -32,11 +33,13 @@
    Public API:
      ccRenderPagesToPdf(container, opts) → jsPDF (one render per .pdf-page; opts: strict, only, onPage, pageSec)
      ccPdfStylesReady(container)     → waits until a PDF box's own styles + fonts are in (before measuring it)
+     ccPdfFontsLoad(all)             → loads the PDF fonts in the app page (all: also puts CC_PDF_FONTS_ALL into <head>)
+     CC_PDF_FONTS / CC_PDF_FONTS_ALL → the PDF fonts' @font-face rules (fonts/pdf/) for a template's <style>
      ccOpenPdf(pdfOrBlob, filename)  → opens the PDF as described above
      ccOpenUrl(url, label)           → opens an existing (signed) link
      ccDraftAutoSave(key, root, metaFn) / ccDraftGet(key)
      ccDraftApply(root, draft) / ccDraftClear(key) / ccDraftClearAll()
-   Depends on: supabase-client.js (sbL), html2canvas, jsPDF
+   Depends on: supabase-client.js (sbL), html2canvas (lib/html2canvas-1.4.1-cc.min.js), jsPDF, fonts/pdf/*.woff2
    ───────────────────────────────────────────────────────────── */
 
 const CC_PDF_BUCKET        = 'pdf-temp';
@@ -72,7 +75,7 @@ function ccPdfSafeName(name) {
 /* ── RENDER ─────────────────────────────────────────────────
    Every .pdf-page (794×1123 px) becomes one A4 page. One render per
    page at 3× (sharp in print) and each canvas is released straight away.
-   Options (D25, used by Maintenance — other apps are unchanged):
+   Options (D25; Dec 2026: `only` is the default for every PDF, only: false = the old whole-app copy):
      only: true   → the hidden copy html2canvas makes for a page holds just that
                     page: not the app around it (pop-ups, thumbnails, lists) and no
                     other page's photos. html2canvas makes a fresh copy for EVERY
@@ -90,6 +93,7 @@ function ccPdfSafeName(name) {
    the pages are measured and drawn once more; if it still happens, the PDF is not created (strict or not). */
 async function ccRenderPagesToPdf(container, opts = {}) {
   _ccBlankOutBroken(container);
+  await ccPdfFontsLoad();
   for (let attempt = 0; ; attempt++) {
     try { await ccFlowPages(container); } catch (e) { console.warn('[pdf] page flow skipped:', e); }
     _ccEllipsis(container);
@@ -136,7 +140,9 @@ async function _ccRender(pages, opts, known) {
     const shot = html2canvas(pages[i], {
       scale: opts.scale || 3, useCORS: true, backgroundColor: '#ffffff',   // 3× = sharp print (was 2×)
       width: 794, height: 1123, windowWidth: 794,
-      ...(opts.only ? { ignoreElements: _ccOnlyThisPage(pages[i]) } : {}),
+      // Dec 2026 · only this page in html2canvas's copy (was: a copy of the whole app for every page — 0.75 s a page in
+      // Casa Castel, more the more the app holds; on the iPhone it also waited for every app image) · opts.only === false: the old way
+      ...(opts.only !== false ? { ignoreElements: _ccOnlyThisPage(pages[i]) } : {}),
       onclone: (doc, el) => {                             // the copy that is really drawn (styles and fonts loaded)
         const pg = el && el.closest ? el.closest('.pdf-page') : null;
         const cut = pg ? _ccPageCut(pg, i + 1).filter(x => !(known && known.has(_ccCutKey(x)))) : [];
@@ -377,11 +383,59 @@ function _ccRenumberPages(container) {
 }
 /* Nov 2026 · the PDF's own <style> (page size, the .content box, its fonts) must be in before anything is measured.
    On the iPhone a <style> whose @import (Google Fonts) is still loading is not applied at all — so: wait until every
-   @import in the box has its style sheet (at most CC_STYLE_WAIT_MS), lay the pages out, then wait for their fonts. */
+   @import in the box has its style sheet (at most CC_STYLE_WAIT_MS), lay the pages out, then wait for their fonts.
+   (Since Dec 2026 the PDF fonts have no @import any more — the wait stays as a safety net.) */
 const CC_STYLE_WAIT_MS = 10000;
+/* Dec 2026 · the PDF fonts (Playfair Display · Lato) come from the app itself (fonts/pdf/, the very files Google serves an
+   iPhone — Lato v25, Playfair Display v40, SIL Open Font Licence, see fonts/pdf/OFL-*.txt), no longer from Google: no
+   waiting for Google before a page is measured or drawn (the iPhone left out a <style> while its @import loaded, and
+   html2canvas's copy of every page asked Google again). The same families, weights, styles, character ranges and
+   font-display as Google's CSS. [family, style, weight, file, range]
+   The files are cached for a year (vercel.json): never change one in place — a new font version gets new file names. */
+const CC_PDF_FONT_FACES = [
+  ['Lato', 'italic', 300, 'lato-300-italic-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Lato', 'italic', 300, 'lato-300-italic-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Lato', 'italic', 400, 'lato-400-italic-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Lato', 'italic', 400, 'lato-400-italic-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Lato', 'normal', 300, 'lato-300-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Lato', 'normal', 300, 'lato-300-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Lato', 'normal', 400, 'lato-400-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Lato', 'normal', 400, 'lato-400-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Lato', 'normal', 700, 'lato-700-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Lato', 'normal', 700, 'lato-700-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Playfair Display', 'normal', 400, 'playfair-display-cyrillic', 'U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116'],
+  ['Playfair Display', 'normal', 400, 'playfair-display-vietnamese', 'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB'],
+  ['Playfair Display', 'normal', 400, 'playfair-display-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Playfair Display', 'normal', 400, 'playfair-display-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+  ['Playfair Display', 'normal', 500, 'playfair-display-cyrillic', 'U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116'],
+  ['Playfair Display', 'normal', 500, 'playfair-display-vietnamese', 'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB'],
+  ['Playfair Display', 'normal', 500, 'playfair-display-latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'],
+  ['Playfair Display', 'normal', 500, 'playfair-display-latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
+];
+const _ccFontCss = list => list.map(f => "@font-face{font-family:'" + f[0] + "';font-style:" + f[1] + ';font-weight:' + f[2] +
+  ";font-display:swap;src:url(fonts/pdf/" + f[3] + ".woff2) format('woff2');unicode-range:" + f[4] + ';}').join('');
 // The PDF fonts, for a <style> of their own in front of the template's CSS (`<style>${CC_PDF_FONTS}</style><style>${CSS}</style>`):
-// then only this small sheet waits for Google — the page size and the text box apply at once (as nk-letter.js, cc-kuendigung.js)
-const CC_PDF_FONTS = "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');";
+// Playfair Display 400/500 + Lato 300/400/700/300 italic — as before (no Lato 400 italic: the templates never had it)
+const CC_PDF_FONTS = _ccFontCss(CC_PDF_FONT_FACES.filter(f => !(f[0] === 'Lato' && f[1] === 'italic' && f[2] === 400)));
+// + Lato 400 italic: the Casa contracts (cc-contract-master.js) and Maintenance (maintenance.js) always had it
+const CC_PDF_FONTS_ALL = _ccFontCss(CC_PDF_FONT_FACES);
+/* The PDF's fonts loaded in the app page itself, before anything is measured or drawn. html2canvas paints on a canvas
+   of the app page: a face only its copy has loaded is painted there with the fallback font (words run into each other).
+   all = true (Casa contracts, Maintenance): first puts CC_PDF_FONTS_ALL into <head>, as their Google <link> did.
+   Loads only faces the page already declares, so no PDF gets a face it did not have. Waits here at most
+   CC_FONT_WAIT_MS (a file that does not answer is then waited for later, as before); a missing file counts as done
+   (fallback font, as before). */
+const CC_FONT_WAIT_MS = 6000;
+const CC_FONT_SAMPLE = 'Aa\u0100\u0410\u1EA0';          // latin, latin-ext, cyrillic, vietnamese: every part of a face
+function ccPdfFontsLoad(all) {
+  if (all && !document.getElementById('cc-pdf-fonts')) {
+    const st = document.createElement('style'); st.id = 'cc-pdf-fonts'; st.textContent = CC_PDF_FONTS_ALL; document.head.appendChild(st);
+  }
+  if (!document.fonts || !document.fonts.load) return Promise.resolve();
+  const specs = ['300', '400', '700', 'italic 300', 'italic 400'].map(w => w + ' 12px Lato').concat(['400 12px "Playfair Display"', '500 12px "Playfair Display"']);
+  return Promise.race([Promise.all(specs.map(x => document.fonts.load(x, CC_FONT_SAMPLE).catch(() => null))),
+    new Promise(r => setTimeout(r, CC_FONT_WAIT_MS))]);
+}
 function _ccStylesPending(container) {
   return [...container.querySelectorAll('style, link[rel~="stylesheet"]')].some(el => {
     if (!el.isConnected) return false;

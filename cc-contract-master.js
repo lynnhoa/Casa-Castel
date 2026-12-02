@@ -387,6 +387,7 @@ function partFour(d) {
    overflow must be 0 (checked before the PDF is made).                   */
 let _ccctFontP = null;
 function _ccctFonts() {
+  if (typeof ccPdfFontsLoad === 'function') return ccPdfFontsLoad(true);   // Dec 2026: the app's own PDF fonts (pdf-open.js)
   if (_ccctFontP) return _ccctFontP;
   _ccctFontP = new Promise(res => {
     const l = document.createElement('link');
