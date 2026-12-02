@@ -92,6 +92,7 @@ async function ccRenderPagesToPdf(container, opts = {}) {
   _ccBlankOutBroken(container);
   for (let attempt = 0; ; attempt++) {
     try { await ccFlowPages(container); } catch (e) { console.warn('[pdf] page flow skipped:', e); }
+    _ccEllipsis(container);
     const pages = container ? container.querySelectorAll('.pdf-page') : [];
     if (!pages.length) { _ccCloseWaitingTab(); throw new Error('no .pdf-page nodes rendered'); }
     // strict (Rentals): never hand out a PDF with text that does not show — like the Casa Castel contracts
@@ -261,6 +262,24 @@ function _ccSplitText(el, limit) {
   return clone;
 }
 // After the flow: every piece of text inside the page area? Returns what would be cut.
+/* Dec 2026 · a line shortened on purpose (CSS text-overflow: ellipsis — the letter's one-line return address "name ·
+   address"): html2canvas draws no "…", and the strict check counted the hidden rest as cut text, so a Rentals Kündigung
+   with a long sender was refused. Such a line now gets its text itself shortened to fit, ending in "…". Every other
+   text is checked as before. */
+function _ccEllipsis(container) {
+  if (!container) return;
+  const doc = container.ownerDocument || document, win = doc.defaultView || window;
+  container.querySelectorAll('.pdf-page *').forEach(el => {
+    if (el.children.length || el.scrollWidth <= el.clientWidth + 0.5) return;
+    const cs = win.getComputedStyle(el);
+    if (cs.textOverflow !== 'ellipsis' || cs.overflowX === 'visible') return;
+    const full = el.textContent;
+    const fits = n => { el.textContent = full.slice(0, n).trimEnd() + '\u2026'; return el.scrollWidth <= el.clientWidth + 0.5; };
+    let lo = 0, hi = full.length - 1;
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fits(mid)) lo = mid; else hi = mid - 1; }
+    fits(lo);
+  });
+}
 function ccFlowCheck(container) {
   const cut = [];
   [...container.querySelectorAll('.pdf-page')].forEach((pg, i) => cut.push(..._ccPageCut(pg, i + 1)));

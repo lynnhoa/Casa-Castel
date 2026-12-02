@@ -48,8 +48,11 @@ async function ccNksLoad() {
 
 /* Is an NK-Abrechnung still open for this tenant? The same data the section shows:
    Settlements (not done / not paid / not "nicht durchgeführt") + old tracking not paid. */
+/* Dec 2026: a tenant's NK line — not the Pauschal part of a year (Settlements lists it, note 'Pauschal', only so it can be
+   marked 'no NK'): marked so, it showed on the card as "NK 01.01.–30.06. skipped" and hid the open Kalt + NK part */
+const _ccNksIsNk = r => (!r.kind || r.kind === 'nk_tenant') && String(r.note || '') !== 'Pauschal';
 function ccNksHasOpen(tid, legacy, due) {
-  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && (!r.kind || r.kind === 'nk_tenant'));
+  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && _ccNksIsNk(r));
   if (rows.some(r => !_NK_DONE.includes(r.status))) return true;
   if ((legacy || []).some(e => !e.paid)) return true;
   return ccNksDueOpen(tid, legacy, due).length > 0;
@@ -137,7 +140,7 @@ function ccNksDue(rec, hasKaltNK, prop) {
 }
 /* The due periods that are not done yet */
 function ccNksDueOpen(tid, legacy, due) {
-  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && (!r.kind || r.kind === 'nk_tenant'));
+  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && _ccNksIsNk(r));
   return (due || []).filter(d => {
     const m = rows.filter(r => Number(r.covers_year) === d.year || (String(r.period_from).slice(0, 10) >= d.from && String(r.period_from).slice(0, 10) <= d.to));
     if (m.length) return m.some(r => !_NK_DONE.includes(r.status));
@@ -152,7 +155,7 @@ function _ccNksYr(a, b) { a = String(a || '').slice(0, 4); b = String(b || '').s
 /* Which NK-Abrechnung is open, for the card pill: "NK 2025 open" (oldest open first) */
 function ccNksOpenLabel(tid, legacy, due) {
   const dOpen = ccNksDueOpen(tid, legacy, due).sort((a, b) => a.from.localeCompare(b.from));
-  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && (!r.kind || r.kind === 'nk_tenant')
+  const rows = (CC_NKS.rows || []).filter(r => String(r.tenant_id) === String(tid) && _ccNksIsNk(r)
     && !['erledigt', 'bezahlt', 'nicht durchgeführt'].includes(r.status))
     .sort((a, b) => String(a.period_from).localeCompare(String(b.period_from)));
   // Nov 2026 (owner: shorter): the year only — "NK 2025 open", a period over two years "NK 2025/26 open" (oldest open first)
@@ -241,7 +244,7 @@ function _ccNksCasaOpenForYear(year) {
     const legacy = (typeof _tnNK !== 'undefined' && _tnNK[r.id]) || [];
     const d = ccNksDueOpen(r.id, legacy, _tnNkDue(r)).find(x => x.year === year);
     if (!d) return;
-    const row = (CC_NKS.rows || []).find(x => String(x.tenant_id) === String(r.id) && (!x.kind || x.kind === 'nk_tenant')
+    const row = (CC_NKS.rows || []).find(x => String(x.tenant_id) === String(r.id) && _ccNksIsNk(x)
       && (Number(x.covers_year) === year) && (x.status === 'offen' || x.status === 'erstellt' || !x.status));
     out.push({ tid: r.id, name: [r.first_name, r.last_name].filter(Boolean).join(' ') + ' (' + r.room + ')', d, row });
   });
@@ -313,7 +316,7 @@ function _ccNksInner(tid, legacy, due) {
   if (CC_NKS.rows === null) return '<p class="tn-empty">Loading…</p>';
   _ccNksStyle();
   const app = _ccNksApp();
-  const rows = CC_NKS.rows.filter(r => String(r.tenant_id) === String(tid) && (!r.kind || r.kind === 'nk_tenant') && (!r.app || r.app === app))
+  const rows = CC_NKS.rows.filter(r => String(r.tenant_id) === String(tid) && _ccNksIsNk(r) && (!r.app || r.app === app))
     .sort((a, b) => String(b.period_from).localeCompare(String(a.period_from)));
   const first = _ccNksFirst(tid);
   const eur = _ccNksEur, d = _ccNksD;
@@ -371,7 +374,8 @@ function _ccNksLink(r, tid) {
   // K2: the NK year = the year its period ends (Settlements' year, the line's covers_year) — a part or a stay that ends
   // earlier (a 01.07.–30.06. period: Kalt + NK until 31.12., a move-out in autumn) opened the year before
   const app = _ccNksApp(), y = Number(r.covers_year) || Number(String(r.period_to || '').slice(0, 4)) || '';
-  const f = app === 'casa' && /^\d{4}-\d{2}-\d{2}/.test(String(r.period_from || '')) ? '&f=' + String(r.period_from).slice(0, 10) : '';
+  // Dec 2026: Rentals too (its link opened the tenant's first line — the Pauschal part)
+  const f = /^\d{4}-\d{2}-\d{2}/.test(String(r.period_from || '')) ? '&f=' + String(r.period_from).slice(0, 10) : '';
   return 'settlements.html#tab=' + (app === 'casa' ? 'casa' : 'rentals') + '&y=' + y + '&t=' + encodeURIComponent(tid) + f + (app === 'rentals' && r.property_id ? '&p=' + r.property_id : '');
 }
 function _ccNksStyle() {
@@ -491,7 +495,9 @@ function ccNkDocLines(rec) {
       const rowsP = myRows.filter(r => Number(r.covers_year) === Number(to.slice(0, 4)) || inP(r.period_from));
       const kRows = rowsP.filter(r => String(r.note || '') !== 'Pauschal').sort((x, z) => _nkdD(x.period_from).localeCompare(_nkdD(z.period_from)));
       // K2 (52): no line yet → Casa shows the Kalt + NK part of the span (the line Settlements will keep), as the NK card does
-      const kn = !kRows.length && app === 'casa' && typeof _tnKaltNKSpan === 'function' ? _tnKaltNKSpan(rec, spanFrom, spanTo) : null;
+      // Dec 2026: Rentals the same (_rntKaltNKSpan)
+      const knSpan = app === 'casa' ? (typeof _tnKaltNKSpan === 'function' ? _tnKaltNKSpan : null) : (typeof _rntKaltNKSpan === 'function' ? _rntKaltNKSpan : null);
+      const kn = !kRows.length && knSpan ? knSpan(rec, spanFrom, spanTo) : null;
       const parts = kRows.length ? kRows.map(r => ({ row: r, a: _nkdD(r.period_from) || spanFrom, b: _nkdD(r.period_to) || spanTo, key: kRows.length > 1 ? _nkdD(r.period_from) || from : from }))
                                  : [{ row: null, a: kn ? kn.from : spanFrom, b: kn ? kn.to : spanTo, key: from }];
       for (const pt of parts) {

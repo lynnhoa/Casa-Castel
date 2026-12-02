@@ -318,7 +318,10 @@ function stOpenLink(q) {
     const tryOpen = () => {
       const c = Object.values(typeof _srCards !== 'undefined' ? _srCards : {}).find(x => String(x.p.id) === String(q.p));
       if (c) {
-        const it = q.t ? c.items.find(i => String(i.r.tenant_id) === String(q.t)) : null;
+        // Dec 2026 (as Casa, K2 56): the line the card's NK starts on (f), never the Pauschal part of the year
+        const mine = q.t ? c.items.filter(i => i.r && String(i.r.tenant_id) === String(q.t)) : [];
+        const kn = mine.filter(i => i.r.note !== 'Pauschal');
+        const it = kn.find(i => q.f && String(i.r.period_from || '').slice(0, 10) === q.f) || kn[0] || mine[0] || null;
         if (it) _srOpen({ ck: c.ck, view: 'tenant', tid: String(it.r.id), from: 'tracker' });
         else _srOpen({ ck: c.ck, view: 'hv', from: 'tracker' });
         return;
