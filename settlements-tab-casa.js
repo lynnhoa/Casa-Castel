@@ -963,8 +963,11 @@ function scTbView(M) {
   const gRows = rooms.map(room => {
     const L = M.ten.filter(t => scRoomKey(t.room) === scRoomKey(room)), nk = L.filter(t => t.mode === 'nk' && !t.skipped).sort((a, b) => a.from.localeCompare(b.from));
     if (!nk.length) return '<div class="sc-tb-g__r is-none"><span>' + stEsc(room) + '</span><span>' + (L.some(t => t.mode !== 'nk') ? 'Pauschal · no NK letter' : L.length ? 'skipped · no settlement' : 'vacant · no settlement') + '</span></div>';
-    return nk.map(t => '<button type="button" class="sc-tb-g__r" data-sc="ten" data-k="' + stEsc(t.key) + '"><span>' + stEsc(room) + (nk.length > 1 ? '<small>' + stEsc(scFirst(t.name)) + '</small>' : '') + '</span>' +
-      cell(t.saldoA, 'is-a') + cell(t.b1) + cell(t.b2) + cell(t.saldo, 'is-tot') + '</button>').join('');
+    // Dec 2026: a sent tenant with the figures of the letter (as its pop-up, scSentFigs)
+    const fig = t => { const r = (t.k === 'sent' || t.k === 'done') && t.st && t.st.res, SF = r ? scSentFigs(t, r.dir * r.amount) : null;
+      return SF ? Object.assign({}, SF.v, { saldo: cxR(SF.v.saldoA + (SF.v.b1 || 0) + (SF.v.b2 || 0)) }) : t; };
+    return nk.map(t0 => { const t = fig(t0); return '<button type="button" class="sc-tb-g__r" data-sc="ten" data-k="' + stEsc(t.key) + '"><span>' + stEsc(room) + (nk.length > 1 ? '<small>' + stEsc(scFirst(t.name)) + '</small>' : '') + '</span>' +
+      cell(t.saldoA, 'is-a') + cell(t.b1) + cell(t.b2) + cell(t.saldo, 'is-tot') + '</button>'; }).join('');
   }).join('');
   const head = '<div class="sc-tb-g__r"><span>Zimmer</span><span>Teil A</span><span class="is-b1">B1</span><span class="is-b2">B2</span><span>Total</span></div>';
   const when = M.locked ? 'locked ' + scDate(M.rec.locked_at) + ' · the letters use this snapshot' : M.pv ? 'preview as of ' + stDe(M.pv.cutoff) + (B.later ? ' · ' + B.later + (B.later === 1 ? ' later receipt counts' : ' later receipts count') + ' once that month is in' : '') : '';
@@ -2158,7 +2161,9 @@ function scTenView(M, m) {
     stTpRow(Object.assign({ title: 'Share', sub: stEsc(shSub), value: scE(v.sum) },
       shLines ? { act: 'data-sc="fold" data-k="' + lk + '" aria-expanded="' + lo + '"', icon: lo ? 'chevron-up' : 'chevron-down' } : {})) +
     (lo && shLines ? '<div class="sr-items tp-fold__b">' + shLines.map(g => '<div class="sr-it"><span>' + stEsc(g.label) + '<small class="sr-it__s">' + stEsc(g.pct) + ' of ' + scE(g.total) + '</small></span><span>' + scE(g.amount) + '</span></div>').join('') + '</div>' : '') +
-    stTpRow({ title: '− Vorauszahlungen', sub: stEsc(vzSrc) + ' · per month', value: scE(v.vz), act: 'data-sc="pill" data-p="vz" ' + kAttr, icon: vzOpen ? 'chevron-up' : 'chevron-down' }) + vzEd +
+    // Dec 2026: Paid as sent differs from today's months → no fold with today's months under it
+    (SF && Math.abs(cxR(v.vz) - cxR(t.vz)) >= 0.005 ? stTpRow({ title: '− Vorauszahlungen', sub: 'as sent', value: scE(v.vz) })
+      : stTpRow({ title: '− Vorauszahlungen', sub: stEsc(vzSrc) + ' · per month', value: scE(v.vz), act: 'data-sc="pill" data-p="vz" ' + kAttr, icon: vzOpen ? 'chevron-up' : 'chevron-down' }) + vzEd) +
     scTbTenRows(v) +                                                                   // D39: = Teil A · + B1 · + B2 (only with Teil B)
     stTpRow({ title: '= ' + (saldo > 0 ? first + ' pays you' : saldo < 0 ? first + ' gets back' : 'all even'), value: scE(Math.abs(saldo)), tone: saldo > 0 ? 'pos' : saldo < 0 ? 'neg' : '', tot: true }) +
     (kt ? stTpRow({ title: 'Kaution held back', sub: stEsc(scKauRowTxt(t, kt, done)), value: scE(kt.E) }) : '');   // K1 (C11): as in Rentals
@@ -2198,6 +2203,8 @@ function scTenView(M, m) {
    Rentals' ts.as_sent) when it belongs to the stored result. A letter sent before that keeps today's Paid and Teil B and
    its Share = the sent result − Teil B + Paid (so the rows add up to the result); its cost lines are not shown. */
 function scSentFigs(t, saldo) {
+  const res = t.st && t.st.res;
+  if (res && res.db && res.db.source === 'manual') return null;   // a letter made with 'NK-Abrechnung erstellen' has its own figures
   const a = t.set && t.set.as_sent, same = x => Math.abs(cxR(x) - cxR(saldo)) < 0.005;
   if (a && typeof a.sum === 'number' && same(a.saldo)) {
     const v = Object.assign({}, t, { sum: a.sum, vz: a.vz, saldoA: a.saldoA ?? a.saldo, b1: a.b1 || 0, b2: a.b2 || 0, teilB: a.teilB || [] });

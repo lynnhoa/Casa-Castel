@@ -1396,13 +1396,17 @@ function _srNkAutoSync(infos) {
   for (const i of infos) {
     const c = i.c, rec = i.rec;
     if (c.before || !rec || !rec.id) continue;
-    if ((i.rows || []).some(r => r.kind === 'ten' && r.st && r.st.res)) continue;            // a letter went out: the NK stays as it was sent
+    if ((i.rows || []).some(r => r.kind === 'ten' && r.st && r.st.res) || _srLetterOut(c)) continue;   // a letter went out: the NK stays as it was sent
     if (SR.draft && SR.draft._ck === c.ck && SR.dirty) continue;                             // you are typing in it right now
     const next = _srNkAutoNext(c, rec); if (!next) continue;
     jobs.push(async () => {                                     // C6: when it runs (the jobs go one Wohnung after the other) —
       const k = String(rec.property_id);                         // after a save of this Wohnung on its way, from the record as
       while (SR._wq && SR._wq[k]) await SR._wq[k].catch(() => {});   // it is stored by then (was: the copy read when the tab
       if (SR.draft && SR.draft._ck === c.ck && SR.dirty) return;     // opened was written over a correction saved meanwhile)
+      // Dec 2026: a letter of this Wohnung sent (or being sent) while the job waited → the NK stays as it went out (a
+      // receipt's type would else change between its letters)
+      if ([..._srBusy.keys()].some(x => String(x).startsWith(c.ck + '|')) || _srLetterOut(c)) return;
+      try { if ((_srCardInfo4(c).rows || []).some(r => r.kind === 'ten' && r.st && r.st.res)) return; } catch (e) { return; }
       const cur = SR.rows.find(x => x.id === rec.id) || rec, nx = _srNkAutoNext(c, cur); if (!nx) return;
       cur.positions = nx; await srSaveRow(cur); if (SR.draft && SR.draft._ck === c.ck && !SR.dirty) SR.draft = null;
     });
