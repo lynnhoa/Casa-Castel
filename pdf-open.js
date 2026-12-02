@@ -186,8 +186,9 @@ function _ccPageLimit(shot, sec, k, n) {
    Every PDF page is a fixed A4 block; text that does not fit used to be cut
    off at the bottom (Verwendungszweck, rent lines, Mietzeit with 2–3 tenants,
    long inventory lists). Before rendering, each page is measured:
-   · what does not fit moves on — to the top of the next page if it fits there,
-     otherwise onto a new page with the same header and footer;
+   · what does not fit moves on — to the top of the next page (what then no longer
+     fits there moves on in turn), or onto a new page with the same header and
+     footer when there is no next page or it starts a part of its own (Anlage);
    · a section moves together with its heading (never a heading alone at the
      bottom), so bank details or signatures are not torn apart;
    · long tables (inventory, meters) continue on the next page, header repeated;
@@ -213,10 +214,6 @@ function _ccBottom(el) {
     if (r.height > 0 && r.bottom > b) b = r.bottom;
   });
   return b;
-}
-function _ccOverflowing(content) {
-  const limit = _ccFlowLimit(content);
-  return _ccFlowKids(content).some(k => _ccBottom(k) > limit + 0.5);
 }
 // A block taller than what is left on the page and nothing else can move (one long
 // paragraph, one big wrapper): split it — a wrapper at its first part that does not
@@ -349,15 +346,30 @@ function _ccCanReceive(content) {
   if (first.matches('.doc-title')) return false;                         // a new document part
   return !/^\s*Anlage/i.test(first.textContent || '');                  // an annex starts its own page
 }
+/* Dec 2026 · a block styled as the first on its page (class "x--first": less space above it) that is no longer the first
+   gets its normal space again (a heading or § sat glued to what was moved in front of it); what now opens the page takes
+   that style over when it is the same kind of block (a moved heading opens the page like the planned one did). */
+function _ccHandOverFirst(oldFirst, newFirst) {
+  if (!oldFirst || oldFirst === newFirst) return;
+  [...oldFirst.classList].filter(c => /--first$/.test(c)).forEach(c => {
+    oldFirst.classList.remove(c);
+    if (newFirst && newFirst.classList.contains(c.slice(0, -7))) newFirst.classList.add(c);
+  });
+}
+/* Dec 2026 · what moves on goes to the top of the next page, and what then no longer fits there flows on from that page
+   in turn (the loop in ccFlowPages comes to it next) — no page that holds only the moved part (§ 7 alone on a page, two
+   meter rows alone on a page). A new page only when there is no next page or it starts a part of its own (an Anlage, a
+   new document). */
 function _ccPlaceAfter(container, pg, moved) {
   const pages = [...container.querySelectorAll('.pdf-page')];
   const next = pages[pages.indexOf(pg) + 1];
   const nextContent = next && next.querySelector(':scope > .content');
   if (nextContent && _ccCanReceive(nextContent)) {
+    const oldFirst = _ccFlowKids(nextContent)[0];
     const anchor = nextContent.firstChild;
     moved.forEach(m => nextContent.insertBefore(m, anchor));
-    if (!_ccOverflowing(nextContent)) return;
-    moved.forEach(m => m.remove());                                      // does not fit there → new page
+    _ccHandOverFirst(oldFirst, moved[0]);
+    return;
   }
   const np = pg.cloneNode(true);
   const npc = np.querySelector(':scope > .content');
@@ -457,12 +469,14 @@ async function ccFlowPages(container) {
   if (!container) return;
   await ccPdfStylesReady(container);
   let guard = 0;
-  for (let i = 0; i < container.querySelectorAll('.pdf-page').length && guard < 200; i++) {
+  // at most 200 moves + 4 per page (Dec 2026: a move can flow on through every later page)
+  const room = () => guard < 200 + 4 * container.querySelectorAll('.pdf-page').length;
+  for (let i = 0; i < container.querySelectorAll('.pdf-page').length && room(); i++) {
     const pg = container.querySelectorAll('.pdf-page')[i];
     const content = pg.querySelector(':scope > .content');
     if (!content) continue;
     content.style.overflowWrap = 'anywhere';            // a very long word / e-mail wraps instead of running off the page
-    for (let round = 0; round < 40 && guard < 200; round++, guard++) {
+    for (let round = 0; round < 40 && room(); round++, guard++) {
       const limit = _ccFlowLimit(content);
       const kids = _ccFlowKids(content);
       const idx = kids.findIndex(k => _ccBottom(k) > limit + 0.5);

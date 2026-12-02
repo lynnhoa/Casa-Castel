@@ -3484,17 +3484,22 @@ function _aptGwCalcDates() {
   }
 
   // Staffel dates — start from mietende + 1 day
-  if (mietende) {
-    const rows = document.querySelectorAll('.apt-gw-staffel-row');
-    const dates = ccfStaffelDates(term.next, intervall, rows.length);   // day after mietende, then every intervall years after the step before
-    rows.forEach((row, i) => {
-      const dateLbl = row.querySelector('.apt-gw-staffel-datum');
-      if (dateLbl) dateLbl.textContent = ccfFmt(dates[i]);
-    });
-  } else document.querySelectorAll('.apt-gw-staffel-datum').forEach(l => { l.textContent = '\u2014'; });   // no end date → no old dates
+  const szenario = document.querySelector('.apt-gw-szenario-btn.active')?.dataset.s;
+  // Dec 2026 · S3: the steps are the rent during the extension — a step that would start after its end gets no date and
+  // its amount field is off (kept, back on when the extension is made longer); the contract never prints it
+  const lastDay = szenario === 'S3' && mietende && term.verlBis ? term.verlBis : null;
+  const rows = document.querySelectorAll('.apt-gw-staffel-row');
+  const dates = mietende ? ccfStaffelDates(term.next, intervall, rows.length) : [];   // day after mietende, then every intervall years after the step before
+  rows.forEach((row, i) => {
+    const out = !!(lastDay && dates[i] && dates[i] > lastDay);
+    const dateLbl = row.querySelector('.apt-gw-staffel-datum');
+    if (dateLbl) dateLbl.textContent = mietende && !out ? ccfFmt(dates[i]) : '\u2014';   // no end date → no old dates
+    const inp = row.querySelector('.apt-gw-staffel-betrag');
+    if (inp) inp.disabled = out;
+    row.style.opacity = out ? '.45' : '';
+  });
 
   // S3 dates
-  const szenario = document.querySelector('.apt-gw-szenario-btn.active')?.dataset.s;
   if (szenario === 'S3' && mietende) {
     const s3disp      = document.getElementById('apt-gw-s3-dates-display');
     const ankuendDisp = document.getElementById('apt-gw-ankuend-display');

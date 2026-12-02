@@ -113,7 +113,7 @@ function _buildRentalKurzzeitData(apt, s, {
       lastUsesFull              = 1;
     }
   }
-  const letzteZahlungFaellig = fmtDate(new Date(end.getFullYear(), end.getMonth(), 1));
+  const letzteZahlungFaellig = monthName(end);   // Dec 2026: due by the 3. Werktag of that month (§ 4), as in the Casa contract — no longer "am 01."
 
   const weitereAnzahl          = Math.max(0, fullMonths - usedFull - lastUsesFull);
   const weitereZahlungen       = weitereAnzahl > 0;
@@ -242,11 +242,11 @@ function _renderRentalKurzzeitHTML(d) {
     .clause__title { font-family:'Lato',sans-serif; font-size:12px; font-weight:700; color:#4a4540; margin-bottom:2px; line-height:1.4; }
     .clause__body { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:#2b2722; line-height:1.55; }
     .inv-table { width:100%; border-collapse:collapse; margin-top:6px; }
-    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; }
+    .inv-table th { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#4a4540; border-bottom:0.6px solid #c9c2b8; padding:3px 0 4px; text-align:left; white-space:nowrap; }
     .inv-table td { font-family:'Lato',sans-serif; font-size:12px; font-weight:400; color:#1a1a1a; padding:3.5px 0; line-height:1.55; }
     .comment-label { font-family:'Lato',sans-serif; font-size:7.5px; font-weight:700; letter-spacing:0.13em; text-transform:uppercase; color:#4a4540; margin-top:32px; padding-bottom:5px; border-bottom:0.7px solid #c9c2b8; }
     .comment-line { border-bottom:0.6px solid #c9c2b8; height:26px; margin-top:2px; }
-    .sig-block { margin-top:40px; display:flex; justify-content:space-between; }
+    .sig-block { margin-top:40px; display:flex; flex-wrap:wrap; justify-content:space-between; }   /* Dec 2026: Mieter 2 / 3 on a second row */
     .sig-col { width:44%; }
     .sig-date-label { font-family:'Lato',sans-serif; font-size:9px; font-weight:400; color:#6b645c; margin-bottom:4px; }
     .sig-prefill { font-family:'Lato',Georgia,serif; font-size:10px; font-style:italic; font-weight:400; color:#2b2722; margin-bottom:4px; line-height:1.4; }
@@ -343,7 +343,7 @@ function _renderRentalKurzzeitHTML(d) {
     ${sec('Zahlungsplan &amp; Bankverbindung',true,false)}
     ${kv('1. Zahlung', eur(d.zahlung1Betrag) + '\u2002(' + d.zahlung1Beschreibung + '), f\u00e4llig am ' + d.zahlung1Faellig)}
     ${d.weitereZahlungen ? kv('Weitere Zahlungen', eur(d.weitereZahlungenBetrag) + '\u2002monatlich, jeweils f\u00e4llig 3.\u00a0Werktag') : ''}
-    ${d.letzteZahlungNoetig ? kv('Letzte Zahlung', eur(d.letzteZahlungBetrag) + '\u2002(' + d.letzteZahlungBeschreibung + '), f\u00e4llig am ' + d.letzteZahlungFaellig) : ''}
+    ${d.letzteZahlungNoetig ? kv('Letzte Zahlung', eur(d.letzteZahlungBetrag) + '\u2002(' + d.letzteZahlungBeschreibung + '), f\u00e4llig bis 3.\u00a0Werktag ' + d.letzteZahlungFaellig) : ''}
     ${kv('Gesamtbetrag Mietzeit', eur(d.gesamtbetragMietzeit) + '\u2002(' + d.mietbeginn + ' \u2013 ' + d.mietende + ')')}
     ${kv('Kaution', d.kautionBestehend ? (d.kaution ? eur(d.kaution) + '\u2002(bereits geleistet)' : 'bereits geleistet') : eur(d.kaution) + '\u2002(f\u00e4llig ' + d.kautionFaelText + (d.kautionFaelText.startsWith('sofort') ? ')' : ' nach Unterzeichnung)'))}
     <div class="kv-gap"></div>
@@ -399,7 +399,7 @@ function _renderRentalKurzzeitHTML(d) {
   const page2 = `<div class="pdf-page page">
   ${hdr(d.wohnungName)}${ftr(2+pageOffset)}
   <div class="content">
-    ${sec('Betriebskosten gem. \u00a7\u00a71,\u00a02 BetrKV',true,true)}
+    ${sec('Betriebskosten gem. \u00a7\u00a7\u00a01,\u00a02 BetrKV',true,true)}
     <p class="nk-intro">${d.kzMode === 'kalt_nk'
       ? 'Neben der Kaltmiete trägt der Mieter anteilig folgende Betriebskosten gemäß §§\u00a01,\u00a02 BetrKV in ihrer jeweils geltenden Fassung. Umlageschlüssel: wie in der Jahresabrechnung der Eigentümergemeinschaft (\u00a7\u00a0556a Abs.\u00a03 BGB), sonst nach Wohnfläche; verbrauchsabhängige Kosten nach Verbrauch. Heizung und Warmwasser werden nach den Vorschriften der Heizkostenverordnung abgerechnet. Entstehen nach Vertragsschluss neue Betriebskosten i.\u202fS.\u202fd. BetrKV, können diese vom Vermieter auf den Mieter umgelegt werden.'
       : 'In der monatlichen Pauschalmiete sind sämtliche nachfolgenden Betriebskosten (\u00a7\u00a7\u00a01, 2 BetrKV) bereits enthalten. Eine gesonderte Umlage oder Nachforderung erfolgt nicht; die Auflistung dient der Transparenz.'}</p>

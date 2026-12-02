@@ -168,6 +168,45 @@ const _cxPdfTxt = s => String(s == null ? '' : s).replace(/[\u202f\u00a0]/g, ' '
   .replace(/[^\x20-\x7E\u00A0-\u00FF€–—•…]/g, '');
 const _cxPdfEur = n => (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
 const _cxPdfDate = iso => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
+/* Dec 2026 · long property names and company names in the PDFs:
+   _cxPdfClip  — a one-line text shortened with "…" to fit maxW mm (the running header never runs into "Stand …")
+   _cxPdfTitle — the page title gets smaller (down to 14 pt) and only then takes a second line; never off the page
+   _cxPdfHyph  — a word wider than its column breaks after one of its hyphens ("Schwarzenberger-" / "Oppenheimer"),
+                 not in the middle of a letter run (current font); other words are left to the table */
+const _cxPdfClip = (doc, s, maxW, charSpace) => {
+  const w = t => doc.getTextWidth(t) + (charSpace || 0) * t.length;
+  if (w(s) <= maxW) return s;
+  let n = s.length;
+  while (n > 1 && w(s.slice(0, n).trimEnd() + '…') > maxW) n--;
+  return s.slice(0, n).trimEnd() + '…';
+};
+const _cxPdfTitle = (doc, t, x, y, maxW) => {
+  doc.setFont('times', 'normal');
+  let size = 22; doc.setFontSize(size);
+  while (size > 14 && doc.getTextWidth(t) > maxW) doc.setFontSize(size -= 0.5);
+  if (doc.getTextWidth(t) <= maxW) { doc.text(t, x, y); return; }
+  const lines = doc.splitTextToSize(t, maxW);
+  const two = [lines[0], _cxPdfClip(doc, lines.slice(1).join(' '), maxW)];
+  doc.text(two, x, y - size * doc.getLineHeightFactor() * 25.4 / 72);   // the second line on the usual line
+};
+const _cxPdfHyph = (doc, text, w) => String(text).split('\n').map(par => par.split(' ').map(word => {
+  if (!word.includes('-') || doc.getTextWidth(word) <= w) return word;
+  const out = []; let cur = '';
+  word.replace(/-/g, '-\u0000').split('\u0000').forEach(p => {
+    if (cur && doc.getTextWidth(cur + p) > w) { out.push(cur); cur = p; } else cur += p;
+  });
+  out.push(cur);
+  return out.join('\n');
+}).join(' ')).join('\n');
+// in a table's didParseCell: a body cell of a column with a fixed width gets _cxPdfHyph
+const _cxPdfHyphCell = (doc, d, colStyles) => {
+  const cs = colStyles[d.column.index];
+  if (d.section !== 'body' || !cs || typeof cs.cellWidth !== 'number') return;
+  const cp = d.cell.styles.cellPadding, pad = typeof cp === 'number' ? 2 * cp : (cp.left || 0) + (cp.right || 0);
+  doc.setFont(d.cell.styles.font || 'helvetica', d.cell.styles.fontStyle || 'normal'); doc.setFontSize(d.cell.styles.fontSize);
+  const txt = (d.cell.text || []).join('\n'), hy = _cxPdfHyph(doc, txt, cs.cellWidth - pad - 0.05);
+  if (hy !== txt) d.cell.text = hy.split('\n');
+};
 
 function cxBuildInvoicePdf(year, pid) {
   const { jsPDF } = window.jspdf;
@@ -179,8 +218,8 @@ function cxBuildInvoicePdf(year, pid) {
   const titleOf = () => 'Rechnungen ' + year + (single ? ' · ' + single.name : '');
 
   const pageTitle = (t, sub) => {
-    doc.setFont('times', 'normal'); doc.setFontSize(22); doc.setTextColor(...C.ink);
-    doc.text(_cxPdfTxt(t), M, 34);
+    doc.setTextColor(...C.ink);
+    _cxPdfTitle(doc, _cxPdfTxt(t), M, 34, W - 2 * M);
     if (sub) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...C.mut); doc.text(_cxPdfTxt(sub), M, 41); }
   };
   // foot: one row, or several (#16: Bezahlt · Zurück · Summe (netto) — the rule above the first, the last one bold)
@@ -190,13 +229,14 @@ function cxBuildInvoicePdf(year, pid) {
     return doc.autoTable({
       startY, head: [head], body, foot: feet || undefined, showFoot: 'lastPage',
       margin: { left: M, right: M, top: 26, bottom: 20 },
-      theme: 'plain',
+      theme: 'plain', rowPageBreak: 'avoid',                                                   // Dec 2026: a row never splits over two pages
       styles: { font: 'helvetica', fontSize: 9, textColor: C.txt, cellPadding: { top: 2.2, bottom: 2.2, left: 2, right: 2 }, lineColor: C.line, lineWidth: { bottom: 0.2 }, overflow: 'linebreak' },
       headStyles: { fillColor: C.head, textColor: C.mut, fontStyle: 'bold', fontSize: 7.5, lineWidth: 0 },
       footStyles: { fontStyle: 'bold', textColor: C.ink, fontSize: 9.5, lineWidth: { top: 0.4 }, lineColor: C.acc },
       columnStyles: colStyles,
       didParseCell: d => {
         const cs = colStyles[d.column.index];
+        _cxPdfHyphCell(doc, d, colStyles);
         if (cs && cs.halign && d.section !== 'body') d.cell.styles.halign = cs.halign;          // heads + Summe line up with their column
         if (d.section === 'body' && neg.includes(d.column.index) && String(d.cell.raw).startsWith('-')) d.cell.styles.textColor = C.neg;
         if (d.section === 'foot' && feet.length > 1) {                                          // #16: Bezahlt / Zurück plain, Summe (netto) bold
@@ -272,7 +312,7 @@ function cxBuildInvoicePdf(year, pid) {
     doc.setPage(i);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...C.mut);
     const hdr = 'Rechnungen ' + year + (pageProp[i] ? ' · ' + pageProp[i] : '');
-    doc.text(_cxPdfTxt(hdr.toUpperCase()), M, 14, { charSpace: 0.6 });
+    doc.text(_cxPdfClip(doc, _cxPdfTxt(hdr.toUpperCase()), W - 2 * M - doc.getTextWidth('Stand ' + stand) - 6, 0.6), M, 14, { charSpace: 0.6 });
     doc.text('Stand ' + stand, W - M, 14, { align: 'right' });
     doc.setDrawColor(...C.line); doc.setLineWidth(0.2); doc.line(M, 17, W - M, 17);
     doc.text(_cxPdfTxt(titleOf()) + ' · Seite ' + i + ' von ' + pages, W / 2, 287, { align: 'center' });
@@ -347,18 +387,19 @@ function cxBuildKnkPdf(pid) {
   const groups = cxKnkData(pid), stand = _cxPdfDate(cxToday()), single = pid ? ctlProp(Number(pid)) : null;
   const yrs = g => g.years.length > 1 ? g.years[0] + '–' + g.years[g.years.length - 1] : g.years[0];
   const pageTitle = (t, sub) => {
-    doc.setFont('times', 'normal'); doc.setFontSize(22); doc.setTextColor(...C.ink); doc.text(_cxPdfTxt(t), M, 34);
+    doc.setTextColor(...C.ink); _cxPdfTitle(doc, _cxPdfTxt(t), M, 34, W - 2 * M);
     if (sub) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...C.mut); doc.text(_cxPdfTxt(sub), M, 41); }
   };
   const table = (startY, head, body, foot, colStyles, amtCol) => doc.autoTable({
     startY, head: [head], body, foot: foot ? [foot] : undefined, showFoot: 'lastPage',
-    margin: { left: M, right: M, top: 26, bottom: 20 }, theme: 'plain',
+    margin: { left: M, right: M, top: 26, bottom: 20 }, theme: 'plain', rowPageBreak: 'avoid',   // Dec 2026: a row never splits over two pages
     styles: { font: 'helvetica', fontSize: 8.6, textColor: C.txt, cellPadding: { top: 2, bottom: 2, left: 1.8, right: 1.8 }, lineColor: C.line, lineWidth: { bottom: 0.2 }, overflow: 'linebreak' },
     headStyles: { fillColor: C.head, textColor: C.mut, fontStyle: 'bold', fontSize: 7.3, lineWidth: 0 },
     footStyles: { fontStyle: 'bold', textColor: C.ink, fontSize: 9.3, lineWidth: { top: 0.4 }, lineColor: C.acc },
     columnStyles: colStyles,
     didParseCell: d => {
       const cs = colStyles[d.column.index];
+      _cxPdfHyphCell(doc, d, colStyles);
       if (cs && cs.halign && d.section !== 'body') d.cell.styles.halign = cs.halign;
       if (d.section === 'body' && d.column.index === amtCol && String(d.cell.raw).startsWith('-')) d.cell.styles.textColor = C.neg;
     },
@@ -382,7 +423,8 @@ function cxBuildKnkPdf(pid) {
     table(50, ['Nr.', 'Art', 'Für', 'Beschreibung', 'Firma', 'Datum', 'Betrag'],
       g.items.map(it => [String(it.nr), _cxPdfTxt(it.type || '–'), _cxKnkPartLbl(it), _cxPdfTxt(it.item), _cxPdfTxt(it.company), _cxPdfDate(it.date), _cxPdfEur(it.price)]),
       ['', 'Summe', '', '', '', '', _cxPdfEur(g.total)],
-      { 0: { cellWidth: 9, textColor: C.mut }, 1: { cellWidth: 25 }, 2: { cellWidth: 19 }, 4: { cellWidth: 30 }, 5: { halign: 'right', cellWidth: 20 }, 6: { halign: 'right', cellWidth: 23 } }, 6);
+      // Dec 2026: Art 30.5 / Für 21.5 mm — "Grunderwerbsteuer" and "Grundschuld" fit on one line (were cut "Grunderwerbste / uer")
+      { 0: { cellWidth: 9, textColor: C.mut }, 1: { cellWidth: 30.5 }, 2: { cellWidth: 21.5 }, 4: { cellWidth: 30 }, 5: { halign: 'right', cellWidth: 19.5 }, 6: { halign: 'right', cellWidth: 23 } }, 6);
     let y = doc.lastAutoTable.finalY + 12;
     if (y > 225) { doc.addPage(); y = 34; }
     doc.setFont('times', 'normal'); doc.setFontSize(13); doc.setTextColor(...C.ink); doc.text('Zusammenfassung', M, y);
@@ -396,7 +438,7 @@ function cxBuildKnkPdf(pid) {
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...C.mut);
-    doc.text(_cxPdfTxt(('Kaufnebenkosten' + (pageProp[i] ? ' · ' + pageProp[i] : '')).toUpperCase()), M, 14, { charSpace: 0.6 });
+    doc.text(_cxPdfClip(doc, _cxPdfTxt(('Kaufnebenkosten' + (pageProp[i] ? ' · ' + pageProp[i] : '')).toUpperCase()), W - 2 * M - doc.getTextWidth('Stand ' + stand) - 6, 0.6), M, 14, { charSpace: 0.6 });
     doc.text('Stand ' + stand, W - M, 14, { align: 'right' });
     doc.setDrawColor(...C.line); doc.setLineWidth(0.2); doc.line(M, 17, W - M, 17);
     doc.text(_cxPdfTxt('Kaufnebenkosten' + (single ? ' · ' + single.name : '')) + ' · Seite ' + i + ' von ' + pages, W / 2, 287, { align: 'center' });

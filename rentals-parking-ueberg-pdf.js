@@ -350,6 +350,7 @@ function _pkRenderUebergHTML(d) {
     <div class="sec" style="margin-top:28px;">Schlüsselübergabe</div>
     ${schluesselHTML}
 
+    <div class="sig-group"><!-- Dec 2026: the signatures move to a next page together (Mieter 3 was left alone on a page) -->
     <div class="sig-block" style="margin-top:52px;">
       <div class="sig-col">
         ${sigDate}
@@ -374,6 +375,7 @@ function _pkRenderUebergHTML(d) {
         <div class="sig-name">${esc(name)}</div>
       </div>
     </div>`).join('')}
+    </div>
   </div>
 </div>
 
