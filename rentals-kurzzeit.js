@@ -413,11 +413,13 @@ function _renderRentalKurzzeitHTML(d) {
   const page3 = `<div class="pdf-page page">
   ${hdr(d.wohnungName)}${ftr(3+pageOffset)}
   <div class="content">
+    <div class="sigwrap"><!-- Dec 2026: Anmerkungen + signatures move to a next page together (as Casa .sigwrap) -->
     <div class="comment-label">Sonstige Anmerkungen</div>
     <div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div>
     ${sigBlock()}
+    </div>
   </div>
 </div>`;
 

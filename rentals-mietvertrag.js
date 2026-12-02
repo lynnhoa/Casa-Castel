@@ -539,10 +539,12 @@ function _renderRentalMietvertragHTML(d) {
   const page4 = `<div class="pdf-page page">
   ${hdr(d.zimmerName)}${ftr(4)}
   <div class="content">
+    <div class="sigwrap"><!-- Dec 2026: Anmerkungen + signatures move to a next page together (as Casa .sigwrap) -->
     <div class="comment-label">Sonstige Anmerkungen</div>
     <div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div><div class="comment-line"></div>
     ${sigBlock()}
+    </div>
   </div>
 </div>`;
 

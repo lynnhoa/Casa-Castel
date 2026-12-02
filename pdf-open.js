@@ -346,15 +346,34 @@ function _ccCanReceive(content) {
   if (first.matches('.doc-title')) return false;                         // a new document part
   return !/^\s*Anlage/i.test(first.textContent || '');                  // an annex starts its own page
 }
-/* Dec 2026 · a block styled as the first on its page (class "x--first": less space above it) that is no longer the first
-   gets its normal space again (a heading or § sat glued to what was moved in front of it); what now opens the page takes
-   that style over when it is the same kind of block (a moved heading opens the page like the planned one did). */
-function _ccHandOverFirst(oldFirst, newFirst) {
-  if (!oldFirst || oldFirst === newFirst) return;
+/* Dec 2026 · when blocks are moved to the top of a page:
+   _ccHandOverFirst — the page's old first block keeps no "x--first" class that gave it LESS space above (a heading or §
+     planned to open the page sat glued to what is now in front of it); a "--first" that gives more space (the first §
+     after a list) stays.
+   _ccOpensPage — the moved block that now opens the page gets its kind's page-start spacing ("x--first" where the
+     template makes it smaller) and no extra inline space above it (the Übergabe's Schlüsselübergabe has 64 px) —
+     never more space than it had. */
+const _ccTopOf = el => parseFloat(getComputedStyle(el).marginTop) || 0;
+function _ccHandOverFirst(oldFirst) {
+  if (!oldFirst || !oldFirst.classList) return;
   [...oldFirst.classList].filter(c => /--first$/.test(c)).forEach(c => {
+    const was = _ccTopOf(oldFirst);
     oldFirst.classList.remove(c);
-    if (newFirst && newFirst.classList.contains(c.slice(0, -7))) newFirst.classList.add(c);
+    if (_ccTopOf(oldFirst) <= was) oldFirst.classList.add(c);
   });
+}
+function _ccOpensPage(el) {
+  if (!el || !el.classList) return;
+  const was = _ccTopOf(el), inline = el.style.marginTop;
+  if (inline) el.style.marginTop = '';
+  [...el.classList].filter(c => !/--/.test(c)).forEach(c => {
+    const f = c + '--first';
+    if (el.classList.contains(f)) return;
+    const before = _ccTopOf(el);
+    el.classList.add(f);
+    if (_ccTopOf(el) >= before) el.classList.remove(f);
+  });
+  if (inline && _ccTopOf(el) > was) el.style.marginTop = inline;
 }
 /* Dec 2026 · what moves on goes to the top of the next page, and what then no longer fits there flows on from that page
    in turn (the loop in ccFlowPages comes to it next) — no page that holds only the moved part (§ 7 alone on a page, two
@@ -368,7 +387,8 @@ function _ccPlaceAfter(container, pg, moved) {
     const oldFirst = _ccFlowKids(nextContent)[0];
     const anchor = nextContent.firstChild;
     moved.forEach(m => nextContent.insertBefore(m, anchor));
-    _ccHandOverFirst(oldFirst, moved[0]);
+    _ccHandOverFirst(oldFirst);
+    _ccOpensPage(moved[0]);
     return;
   }
   const np = pg.cloneNode(true);
@@ -376,6 +396,7 @@ function _ccPlaceAfter(container, pg, moved) {
   npc.innerHTML = '';
   moved.forEach(m => npc.appendChild(m));
   pg.after(np);
+  _ccOpensPage(moved[0]);
 }
 function _ccRenumberPages(container) {
   const pages = [...container.querySelectorAll('.pdf-page')];

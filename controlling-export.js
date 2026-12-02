@@ -190,9 +190,12 @@ const _cxPdfTitle = (doc, t, x, y, maxW) => {
   doc.text(two, x, y - size * doc.getLineHeightFactor() * 25.4 / 72);   // the second line on the usual line
 };
 const _cxPdfHyph = (doc, text, w) => String(text).split('\n').map(par => par.split(' ').map(word => {
-  if (!word.includes('-') || doc.getTextWidth(word) <= w) return word;
+  if (doc.getTextWidth(word) <= w) return word;
+  const parts = word.replace(/-/g, '-\u0000').split('\u0000').filter(Boolean);   // "Verwaltungs-" alone: nothing to break at
+  if (parts[0] === '-' && parts.length > 1) parts.splice(0, 2, '-' + parts[1]);     // a leading "-" stays with its word
+  if (parts.length < 2) return word;
   const out = []; let cur = '';
-  word.replace(/-/g, '-\u0000').split('\u0000').forEach(p => {
+  parts.forEach(p => {
     if (cur && doc.getTextWidth(cur + p) > w) { out.push(cur); cur = p; } else cur += p;
   });
   out.push(cur);
@@ -294,7 +297,14 @@ function cxBuildInvoicePdf(year, pid) {
       y = doc.lastAutoTable.finalY + 14;
     }
     if (g.knk.length) {                                    // Kaufnebenkosten: own table, own sum, clearly labelled
-      if (y > 235) { doc.addPage(); y = 34; }
+      // Dec 2026: a row never splits over two pages — the heading moves to a new page with its first row (and the Summe of
+      // a single row) when they would not fit under it: never "Kaufnebenkosten" alone at the bottom of a page
+      const k0 = g.knk[0], wd = [11, W - 2 * M - 109, 42, 27, 29];
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+      const lines = [String(k0.nr), _cxPdfTxt(k0.item), _cxPdfTxt(k0.company), _cxPdfEur(k0.price), _cxPdfDate(k0.date)]
+        .map((t, i) => doc.splitTextToSize(_cxPdfHyph(doc, t, wd[i] - 4.05), wd[i] - 4).length);
+      const need = 9 + 7.5 + 4.4 + Math.max(...lines) * 9 * 25.4 / 72 * doc.getLineHeightFactor() + (g.knk.length === 1 ? 8.5 : 0) + 1;
+      if (y > 235 || y + need > 297 - 20) { doc.addPage(); y = 34; }
       doc.setFont('times', 'normal'); doc.setFontSize(14); doc.setTextColor(...C.ink);
       doc.text('Kaufnebenkosten', M, y);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...C.mut);

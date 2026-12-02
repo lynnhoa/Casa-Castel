@@ -198,7 +198,7 @@ function _renderGewerbeMietvertragHTML(d) {
     .hdr__wordmark { font-family:'Playfair Display',serif; font-size:26px; font-weight:400; color:#6e5128; letter-spacing:0.05em; line-height:1; }
     .hdr__room { text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:4px; min-width:0; max-width:45%; margin-left:24px; }   /* Dec 2026: a long Nutzungszweck never squeezes the name */
     .hdr__room-label { font-family:'Lato',sans-serif; font-size:7px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:#8a6535; line-height:1; }
-    .hdr__room-name { font-family:'Playfair Display',serif; font-size:12px; font-weight:400; color:#6e5128; line-height:1; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }   /* in full on page 1 and in § 2 */
+    .hdr__room-name { font-family:'Playfair Display',serif; font-size:12px; font-weight:400; color:#6e5128; line-height:1; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:3px 0; margin:-3px 0; }   /* in full on page 1 and in § 2 · padding: room for g, p, Ä inside the clip, same place */
     .ftr { position:absolute; left:80px; right:80px; bottom:32px; }
     .ftr__rule { border:none; border-top:0.6px solid #c9c2b8; margin-bottom:7px; }
     .ftr__row { display:flex; justify-content:space-between; font-family:'Lato',sans-serif; font-size:8px; font-weight:400; color:#6b645c; line-height:1; }
@@ -523,7 +523,7 @@ function _renderGewerbeMietvertragHTML(d) {
       h += 11 + estH(p);
       return `<div class="clause" style="margin-top:5px"><div class="clause__body">${p}</div></div>`;
     });
-    blocks.push({ html: parts.join('\n    '), h });
+    blocks.push({ html: `<div class="clause-grp">${parts.join('\n    ')}</div>`, h });   // Dec 2026: one block per § — the page flow never splits a § between its paragraphs
   });
 
   // Betriebskosten intro block (leads clause pages, kept together)
@@ -533,10 +533,10 @@ function _renderGewerbeMietvertragHTML(d) {
   const bkHeight = 40 + 100 + Math.ceil((NK_ITEMS.length) / 2) * 19 + 44;
 
   // Signature block (trails, kept together)
-  const sigHtml = `<div class="comment-label">Sonstige Anmerkungen</div>
+  const sigHtml = `<div class="sigwrap"><!-- Dec 2026: Anmerkungen + signatures move to a next page together (as Casa .sigwrap) --><div class="comment-label">Sonstige Anmerkungen</div>
     <div class="comment-line"></div><div class="comment-line"></div><div class="comment-line"></div>
     <div class="comment-line"></div><div class="comment-line"></div><div class="comment-line"></div>
-    ${sigBlock()}`;
+    ${sigBlock()}</div>`;
   const sigHeight = 90 + 84 + ((d.hasMieter2 || d.hasMieter3) ? 250 : 150);
 
   // ═══ FIXED PAGE PLAN (title-based; robust gegen §-Nummern-Shift) ═══════════
