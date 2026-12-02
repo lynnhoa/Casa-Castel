@@ -393,7 +393,7 @@ const KB_LETTER_CSS = `
   `;
 function kbLetterHtml(d) {
   const esc = _kbEsc;
-  const FONTS = `@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');`;
+  const FONTS = typeof CC_PDF_FONTS === 'string' ? CC_PDF_FONTS : `@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500&family=Lato:ital,wght@0,300;0,400;0,700;1,300&display=swap');`;
   const base = typeof NK_LETTER_CSS === 'string' ? NK_LETTER_CSS : '';
   const scoped = (base + KB_LETTER_CSS).replace(/([^{}]+)\{/g, (m, sel) => sel.split(',').map(x => '.kb-letter ' + x.trim()).join(', ') + ' {');
   const hdr = `<div class="hdr"><span class="hdr__wordmark">${esc(d.brand)}</span>${d.unitName ? `<div class="hdr__room"><span class="hdr__room-label">${esc(d.unitLabel)}</span><span class="hdr__room-name">${esc(d.unitName)}</span></div>` : ''}</div>`;

@@ -2632,12 +2632,13 @@ async function mtSbMerge(blob, att) {
   return new Blob([await out.save()], { type: 'application/pdf' });
 }
 async function mtSbLibs() {
-  if (typeof html2canvas === 'undefined') await mtLoadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+  if (typeof html2canvas === 'undefined') await mtLoadScript('lib/html2canvas-1.4.1-cc.min.js');
   if (!window.jspdf) await mtLoadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
   await mtPdfFonts();
 }
 /* The PDF fonts (Playfair Display · Lato): the stylesheet first, then the faces themselves */
 async function mtPdfFonts() {
+  if (typeof ccPdfFontsLoad === 'function') return ccPdfFontsLoad(true);   // Dec 2026: the app's own PDF fonts (pdf-open.js)
   let l = document.getElementById('mtPdfFonts');
   if (!l) {
     l = document.createElement('link');
