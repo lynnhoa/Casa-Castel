@@ -70,11 +70,11 @@ function mtCpOhneRows(rows) {
 }
 const mtCpOfYear = (rows, y) => rows.filter(r => String(r.cost_date || '').slice(0, 4) === y);
 /* Do the lists of this year / this entry have returns in them? → their PDF buttons offer "mit / ohne Rückgaben".
-   A year: a return dated in it, or a receipt of the year with a return (a return in January for a December receipt). */
+   A year: a return dated in it (D40: every line sits in the year of its own date — a return in January does not change
+   the PDFs of its December receipt's year). */
 function mtCpYearHasRet(year) {
   const y = String(year);
-  return MT.costs.some(r => r.return_of && MT.cases.some(c => String(c.id) === String(r.case_id)) &&
-    (String(r.cost_date || '').slice(0, 4) === y || String((mtCostById(r.return_of) || {}).cost_date || '').slice(0, 4) === y));
+  return MT.costs.some(r => r.return_of && MT.cases.some(c => String(c.id) === String(r.case_id)) && String(r.cost_date || '').slice(0, 4) === y);
 }
 const mtCpEntryHasRet = caseId => MT.costs.some(r => r.return_of && String(r.case_id) === String(caseId));
 

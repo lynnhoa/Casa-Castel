@@ -1576,7 +1576,7 @@ function mtCostRowHTML(r, tap) {
 function mtRetPdfHTML(r, tap, own) {
   const on = mtRetInOhne(r), t = on ? 'In ohne PDF' : 'Add to ohne PDF';
   const cls = `mt-who mt-rpdf${on ? ' is-on' : ' mt-who--unset'}`;
-  return tap ? `<button type="button" class="${cls}" data-mt="retPdf" data-id="${mtEsc(r.id)}" role="switch" aria-checked="${on}" aria-label="${mtEsc('Return ' + (own || '') + ' in the PDF ohne Rückgaben')}">${on ? '<i class="ti ti-check" aria-hidden="true"></i>' : ''}${t}</button>`
+  return tap ? `<button type="button" class="${cls}" data-mt="retPdf" data-id="${mtEsc(r.id)}" role="switch" aria-checked="${on}" aria-label="${mtEsc(t + (own ? ' · Return ' + own : ' · Return'))}">${on ? '<i class="ti ti-check" aria-hidden="true"></i>' : ''}${t}</button>`
              : `<span class="${cls}" data-id="${mtEsc(r.id)}">${on ? '<i class="ti ti-check" aria-hidden="true"></i>' : ''}${t}</span>`;   // rows are inert (another form is open)
 }
 
@@ -4248,6 +4248,7 @@ function mtSbPhotosRender() {
 async function mtRetPdf(id) {
   const r = mtCostById(id);
   if (!r || !r.return_of || !MT.d40) return;
+  if (MT.busy) { mtBusySay(); return; }                      // a receipt / return is still being saved (as costEdit, Who pays)
   MT.retPdfBusy = MT.retPdfBusy || {}; MT.retPdfAt = MT.retPdfAt || {};
   if (MT.retPdfBusy[r.id] || Date.now() - (MT.retPdfAt[r.id] || 0) < 450) return;
   MT.retPdfAt[r.id] = Date.now();
@@ -4255,9 +4256,11 @@ async function mtRetPdf(id) {
   MT.retPdfBusy[r.id] = true;
   r.pdf_ohne = !was;
   mtRefresh(r.case_id);
+  const refocus = () => { if (!mtFine()) return; const sw = document.querySelector(`#mtPanel .mt-rpdf[data-id="${window.CSS && CSS.escape ? CSS.escape(String(r.id)) : String(r.id)}"]`); if (sw) try { sw.focus({ preventScroll: true }); } catch (e) {} };
+  refocus();
   try {
     const res = await mtTry(() => _ctlSupa.from('maint_costs').update({ pdf_ohne: !was }).eq('id', r.id));
-    if (res.error) { r.pdf_ohne = was; mtRefreshBg(r.case_id); mtSay('Not saved. Check the connection.'); }
+    if (res.error) { r.pdf_ohne = was; mtRefreshBg(r.case_id); refocus(); mtSay('Not saved. Check the connection.'); }
   } finally { delete MT.retPdfBusy[r.id]; }
 }
 async function mtSbInRep(id, on) {
