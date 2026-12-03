@@ -59,23 +59,22 @@ function mtCpTotals(rows) {
   ].filter(Boolean);
 }
 
-/* Nov 2026 · "ohne Rückgaben": the PDF as if the returns never existed — each receipt at its net price (the receipt
-   minus all its returns, whatever their date), the returns themselves left out, a receipt returned in full left out
-   too. Nothing in the PDF says so (same title, header, totals, file name; no "Netto", no "Rückgaben"); only the app
-   shows returns. "mit Rückgaben" = the PDFs as before. o = { net: true } for "ohne". */
-function mtCpNetRows(rows) {
-  return rows.filter(r => !r.return_of).map(r => {
-    const back = mtReturnsOf(r.id).reduce((s, x) => s + Math.abs(Number(x.amount) || 0), 0);
-    return Object.assign({}, r, { amount: Math.round((Math.abs(Number(r.amount) || 0) - back) * 100) / 100 });
-  }).filter(r => r.amount > 0.004 || !mtReturnsOf(r.id).length);   // Dec 2026: a 0,00 € receipt that was never returned stays
+/* "ohne Rückgaben" (owner, Dec 2026 · D40): a return is in it only when you added it (switch "Add to ohne PDF" on its
+   row, maint_costs.pdf_ohne). An added return is exactly as in "mit Rückgaben": its own line, taken off its receipt
+   (Netto, Rückgaben in the totals), its slip in Invoices, each line in the year of its own date. Every other return is
+   left out — its receipt shows its full price, a receipt returned in full included. No return added → the receipts
+   alone. "mit Rückgaben" = every return, as before. o = { net: true } for "ohne". (Until Nov 2026 "ohne" took every
+   return off its receipt without showing it.) */
+function mtCpOhneRows(rows) {
+  return rows.filter(r => !r.return_of || mtRetInOhne(r));
 }
 const mtCpOfYear = (rows, y) => rows.filter(r => String(r.cost_date || '').slice(0, 4) === y);
 /* Do the lists of this year / this entry have returns in them? → their PDF buttons offer "mit / ohne Rückgaben".
-   A year: a return dated in it, or a receipt of the year with a return (a return in January for a December receipt). */
+   A year: a return dated in it (D40: every line sits in the year of its own date — a return in January does not change
+   the PDFs of its December receipt's year). */
 function mtCpYearHasRet(year) {
   const y = String(year);
-  return MT.costs.some(r => r.return_of && MT.cases.some(c => String(c.id) === String(r.case_id)) &&
-    (String(r.cost_date || '').slice(0, 4) === y || String((mtCostById(r.return_of) || {}).cost_date || '').slice(0, 4) === y));
+  return MT.costs.some(r => r.return_of && MT.cases.some(c => String(c.id) === String(r.case_id)) && String(r.cost_date || '').slice(0, 4) === y);
 }
 const mtCpEntryHasRet = caseId => MT.costs.some(r => r.return_of && String(r.case_id) === String(caseId));
 
@@ -85,7 +84,7 @@ function mtCpYearData(kind, year, o) {
   const stand = mtDate(ccTodayISO()), y = String(year);
   const cases = MT.cases.filter(c => c.kind === kind);
   const mine = MT.costs.filter(r => cases.some(c => String(c.id) === String(r.case_id)));
-  const all = mtCpOfYear(o && o.net ? mtCpNetRows(mine) : mine, y);
+  const all = mtCpOfYear(o && o.net ? mtCpOhneRows(mine) : mine, y);
   const groups = mtGroups(kind).map(g => {
     const ents = g.cases.slice().sort(mtCaseCmp).map(c => {             // D29: R1, R2 … in number order
       const rows = all.filter(r => String(r.case_id) === String(c.id)).sort(mtNoCmp);
@@ -108,7 +107,7 @@ function mtCpEntryData(c, o) {
   const stand = mtDate(ccTodayISO());
   const casa = mtIsCasa(c.property_id), apt = casa ? null : mtSbApt(c);
   const mine = MT.costs.filter(r => String(r.case_id) === String(c.id));
-  const rows = o && o.net ? mtCpNetRows(mine) : mine;                // "ohne Rückgaben": receipts at net, no returns, no Netto
+  const rows = o && o.net ? mtCpOhneRows(mine) : mine;                // "ohne Rückgaben": only the returns you added (D40)
   // D29: one list in number order (= the order of the Invoices PDF); returns under their receipt, then Netto
   const lines = [];
   rows.filter(r => !r.return_of).sort(mtNoCmp).forEach(r => {
@@ -263,7 +262,7 @@ function mtCpYearDataAll(year, o) {
   const S = (typeof appSettings !== 'undefined' && appSettings) || {};
   const stand = mtDate(ccTodayISO()), y = String(year);
   const mine = MT.costs.filter(r => MT.cases.some(c => String(c.id) === String(r.case_id)));
-  const all = mtCpOfYear(o && o.net ? mtCpNetRows(mine) : mine, y);
+  const all = mtCpOfYear(o && o.net ? mtCpOhneRows(mine) : mine, y);
   const sumOf = k => mtCpSum(all.filter(r => (mtCase(r.case_id) || {}).kind === k));
   const parts = Object.keys(MT_KIND).map(k => ({ k, d: mtCpYearData(k, year, o) })).filter(x => x.d.groups.length)   // D30: + Sonstiges
     .map(x => ({ title: MT_KIND[x.k].title, sum: x.d.groups.reduce((s2, g) => s2 + g.sum, 0), groups: x.d.groups }));
@@ -352,7 +351,7 @@ async function mtInvMake(btn, build) {
     if (btn && btn.classList.contains('is-busy')) { btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); btn.innerHTML = keep; }
   }
 }
-function mtPdfInvYear(btn, net) {                         // the strip: both tabs, the chosen year · net: no return slips
+function mtPdfInvYear(btn, net) {                         // the strip: both tabs, the chosen year · net = "ohne": only added returns' slips
   const y = mtSumYear();
   if (btn && btn.classList.contains('off')) { mtSay(`No invoice files in ${y} yet.`); return; }
   return mtInvMake(btn, () => Object.assign(mtCpYearDataAll(y, { net: !!net }), { invName: ccPdfFileName('Invoices', y, 'Stand ' + mtDate(ccTodayISO())) }));

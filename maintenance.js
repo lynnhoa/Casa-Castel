@@ -167,7 +167,7 @@ const mtHasInvoiceFiles = (ids, year) => MT.costs.some(r => ids.includes(String(
 /* Nov 2026 · PDF with or without returns. A list with returns in it: the button first shows the choice
    "mit Rückgaben" · "ohne Rückgaben" in its place (MT.retPick = that button), and the PDF starts from that tap —
    data-cc-pdf: the iPhone opens a PDF only from a tap, and the installed app shows "Open PDF" right there.
-   No return in it → the button works as before. "ohne Rückgaben" leaves no trace in the PDF (maint-cost-pdf.js). */
+   No return in it → the button works as before. "ohne Rückgaben" has only the returns you added (D40, maint-cost-pdf.js). */
 function mtPdfBtn(o) {                                         // o = { a, id, cls, label, icon, on, aria, ret }
   const k = o.a + (o.id ? ':' + o.id : ''), idA = o.id ? ` data-id="${mtEsc(o.id)}"` : '';
   if (o.on && o.ret && MT.retPick === k) {
@@ -253,18 +253,20 @@ function mtCost(caseIds, year, kind) {
   return Math.round(sum * 100) / 100;
 }
 const mtAmt = n => (n ? mtEur(n) : '—');
-/* Nov 2026 · the Kosten before returns — the receipts alone, each in the year of its own date. Shown small and red
-   under / next to a total that returns lower ("150,00 € ohne Rückgaben" under 100,00 €) — only here in the app,
-   for you; no PDF, Excel or Settlements letter ever says that returns exist. */
+/* Nov 2026 · the Kosten before returns, each line in the year of its own date. Shown small and red under / next to
+   a total that returns lower ("150,00 € ohne Rückgaben" under 100,00 €) — only here in the app, for you.
+   Dec 2026 (D40): = what the PDFs "ohne Rückgaben" show — the receipts minus only the returns you added to them. */
 function mtCostGross(caseIds, year) {
   const ids = new Set(caseIds.map(String));
   const sum = MT.costs.reduce((a, r) => {
-    if (r.return_of || !ids.has(String(r.case_id))) return a;
+    if (!ids.has(String(r.case_id)) || (r.return_of && !mtRetInOhne(r))) return a;
     if (year && String(r.cost_date || '').slice(0, 4) !== year) return a;
-    return a + (Number(r.amount) || 0);
+    return a + mtSign(r) * (Number(r.amount) || 0);
   }, 0);
   return Math.round(sum * 100) / 100;
 }
+/* Dec 2026 (D40) · a return is in the PDFs "ohne Rückgaben" only when you added it (switch on its row) */
+const mtRetInOhne = r => !!r && !!r.return_of && r.pdf_ohne === true;
 const mtRetHTML = (net, gross, inline) => Math.abs((Number(gross) || 0) - (Number(net) || 0)) > 0.004
   ? `<span class="mt-ret${inline ? ' mt-ret--in' : ''}">${mtEur(gross)} ohne Rückgaben</span>` : '';
 
@@ -346,6 +348,8 @@ async function mtLoad() {
   catch (e) { MT.d30 = false; }
   try { MT.d39 = !(await sb.from('maint_costs').select('pay_type').limit(1)).error; }    // D39: Who pays? (MAINTENANCE-D39.sql)
   catch (e) { MT.d39 = false; }
+  try { MT.d40 = !(await sb.from('maint_costs').select('pdf_ohne').limit(1)).error; }    // D40: a return in "ohne Rückgaben"
+  catch (e) { MT.d40 = false; }
   if (MT.d39) await mtWhoLoad();                             // cost types, tenants, locked years — each may fail (then less is shown)
   try {                                                   // D9: Casa Castel rooms for Details › Zimmer
     const rr = await sb.from('rooms').select('*');
@@ -1555,16 +1559,25 @@ function mtCostRowHTML(r, tap) {
   // D39 · two taps per receipt: the row (an invisible button over it, like the list rows) = edit the receipt · the
   // "Who pays" tag under the amount (Casa Castel receipts) = its own button. The tag sits beside the row button, not in it.
   const who = !ret && mtWhoOn(mtCase(r.case_id));
+  const sw = ret && MT.d40;                                    // D40: "Add to ohne PDF" — a return's own switch (same place as the tag)
   const amt = ret ? mtNeg(r.amount) : mtEur(r.amount);
   const name = [ret ? 'Return' : 'Receipt', own, desc, amt, ret ? '' : r.brand, mtDate(r.cost_date)].filter(Boolean).join(' · ');
   const files = `<span class="mt-cr__f">${n ? `<i class="ti ti-paperclip" aria-hidden="true"></i>${n}` : ret ? '' : '<span class="mt-nofile">no file</span>'}</span>`;
-  return `<div class="mt-cr${ret ? ' mt-cr--ret' : ''}${who ? ' has-who' : ''}" data-mt="${tap ? 'costEdit' : 'none'}" data-id="${mtEsc(r.id)}">
+  return `<div class="mt-cr${ret ? ' mt-cr--ret' : ''}${who || sw ? ' has-who' : ''}" data-mt="${tap ? 'costEdit' : 'none'}" data-id="${mtEsc(r.id)}">
       <button type="button" class="mt-cr__hit" aria-label="${mtEsc(name)}"${tap ? '' : ' tabindex="-1" aria-disabled="true"'}></button>
       <span class="mt-cr__a"><span class="mt-cr__no"${no ? '' : ' style="margin-right:-6px"'}>${no}</span><span class="mt-cr__desc">${mtEsc(desc)}${off ? '<span class="mt-off">not in Controlling</span>' : ''}</span></span>
       <span class="mt-cr__amt">${amt}</span>
-      <span class="mt-cr__b"><span class="mt-cr__who">${ret ? '' : mtEsc(r.brand || '')}</span><span class="mt-cr__date">${mtEsc(mtDate(r.cost_date))}</span>${who ? files : ''}</span>
-      ${who ? mtWhoTagHTML(r, tap) : files}
+      <span class="mt-cr__b"><span class="mt-cr__who">${ret ? '' : mtEsc(r.brand || '')}</span><span class="mt-cr__date">${mtEsc(mtDate(r.cost_date))}</span>${who || (sw && n) ? files : ''}</span>
+      ${who ? mtWhoTagHTML(r, tap) : sw ? mtRetPdfHTML(r, tap, own) : files}
     </div>`;
+}
+/* Dec 2026 (D40) · "Add to ohne PDF" on a return's row: added = in the PDFs "ohne Rückgaben" (its own line, taken off
+   its receipt, its slip in Invoices); not added = left out there (the receipt at its full price). One tap each way. */
+function mtRetPdfHTML(r, tap, own) {
+  const on = mtRetInOhne(r), t = on ? 'In ohne PDF' : 'Add to ohne PDF';
+  const cls = `mt-who mt-rpdf${on ? ' is-on' : ' mt-who--unset'}`;
+  return tap ? `<button type="button" class="${cls}" data-mt="retPdf" data-id="${mtEsc(r.id)}" role="switch" aria-checked="${on}" aria-label="${mtEsc(t + (own ? ' · Return ' + own : ' · Return'))}">${on ? '<i class="ti ti-check" aria-hidden="true"></i>' : ''}${t}</button>`
+             : `<span class="${cls}" data-id="${mtEsc(r.id)}">${on ? '<i class="ti ti-check" aria-hidden="true"></i>' : ''}${t}</span>`;   // rows are inert (another form is open)
 }
 
 function mtCostFormHTML(f) {
@@ -2778,6 +2791,7 @@ function mtWire() {
     else if (a === 'costSaveNext') mtCostSaveNext();
     else if (a === 'costDel') mtCostDelete();
     else if (a === 'costReturn') mtCostNewReturn();
+    else if (a === 'retPdf') mtRetPdf(b.dataset.id);          // D40 · a return in / out of the PDFs "ohne Rückgaben"
     else if (a === 'whoPays') mtWhoOpen(b.dataset.id);        // D39 · Who pays? — the tag of a receipt row
     else if (a === 'whoNest') mtWhoNest();                    //       … or its row inside the receipt pop-up
     else if (a === 'whoType') mtWhoSet('type', b.dataset.v);
@@ -4228,6 +4242,26 @@ function mtSbPhotosRender() {
   const u = mtUpFor(c), mk = document.getElementById('mtSb-make');
   if (mk && !f.busy) { mk.disabled = !!(u && u.where === 'sb'); mk.textContent = mk.disabled ? 'Uploading photos' : 'Create PDF'; }
   if (typeof ccUbViewRefresh === 'function') ccUbViewRefresh();   // the large view follows the list
+}
+/* D40 · flip a return's "Add to ohne PDF": shown at once, saved, put back if it could not be saved. A tap while
+   that return is still saving, or a quick second tap (double tap, < 450 ms), does nothing. */
+async function mtRetPdf(id) {
+  const r = mtCostById(id);
+  if (!r || !r.return_of || !MT.d40) return;
+  if (MT.busy) { mtBusySay(); return; }                      // a receipt / return is still being saved (as costEdit, Who pays)
+  MT.retPdfBusy = MT.retPdfBusy || {}; MT.retPdfAt = MT.retPdfAt || {};
+  if (MT.retPdfBusy[r.id] || Date.now() - (MT.retPdfAt[r.id] || 0) < 450) return;
+  MT.retPdfAt[r.id] = Date.now();
+  const was = r.pdf_ohne === true;
+  MT.retPdfBusy[r.id] = true;
+  r.pdf_ohne = !was;
+  mtRefresh(r.case_id);
+  const refocus = () => { if (!mtFine()) return; const sw = document.querySelector(`#mtPanel .mt-rpdf[data-id="${window.CSS && CSS.escape ? CSS.escape(String(r.id)) : String(r.id)}"]`); if (sw) try { sw.focus({ preventScroll: true }); } catch (e) {} };
+  refocus();
+  try {
+    const res = await mtTry(() => _ctlSupa.from('maint_costs').update({ pdf_ohne: !was }).eq('id', r.id));
+    if (res.error) { r.pdf_ohne = was; mtRefreshBg(r.case_id); refocus(); mtSay('Not saved. Check the connection.'); }
+  } finally { delete MT.retPdfBusy[r.id]; }
 }
 async function mtSbInRep(id, on) {
   const d = MT.docs.find(x => String(x.id) === String(id)); if (!d) return;
