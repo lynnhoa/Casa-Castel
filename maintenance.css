@@ -703,6 +703,11 @@ button.mt-who { cursor:pointer; -webkit-tap-highlight-color:transparent; }
 button.mt-who::after { content:''; position:absolute; inset:-3px -6px -8px; }   /* a bigger tap area, inside the row */
 button.mt-who:active { filter:brightness(.95); }
 button.mt-who:focus-visible { outline:2px solid var(--cc-gold); outline-offset:1px; }
+/* Dec 2026 (D40) · a return's "Add to ohne PDF" (same place and size as the Who pays tag): added = green with a tick */
+.mt-rpdf { gap:3px; }
+.mt-rpdf.is-on { background:#E6EFE1; color:#3F6B35; }
+.mt-rpdf i { font-size:12px; }
+.mt-cr.has-who .mt-cr__date:last-child::after { content:none; }   /* a return without a file: no "·" after its date */
 @container (min-width: 520px) {
   .mt-cr.has-who { grid-template-areas:none; }
   .mt-cr > .mt-who { grid-area:2 / 2 / 3 / 5; }

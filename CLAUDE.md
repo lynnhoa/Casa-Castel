@@ -39,6 +39,11 @@
   Soll and Ist differ. "Paid later" / "Pays later" count as done (the red difference stays visible). No automatic tolerance for cent
   differences: the owner taps Agree.
 
+- **Maintenance PDFs "ohne Rückgaben" (03.12.2026):** a Rückgabe is in them only when the owner adds it (switch "Add to ohne PDF"
+  on its row) — then it is shown and taken off its receipt, as in "mit Rückgaben". A Rückgabe not added is left out and its receipt
+  shows its full price, so the total can be above what was really paid. Deliberate — never report it as a bug. Settlements keeps its
+  own switch (settle_count); Controlling and the app's Kosten are not affected.
+
 ## Owner facts
 
 - **London is 16 m²** (not 26, not 25). PREISLISTE-ROOMS.sql has the same value.
